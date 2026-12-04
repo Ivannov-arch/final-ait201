@@ -24,6 +24,7 @@ from src.engine.rule_engine import (
     MARKDOWN_AGGRESSIVE,
     MARKDOWN_TIERS,
     DONATION_CHANNEL,
+    DISPOSAL_CHANNEL,
 )
 
 
@@ -294,7 +295,7 @@ class TestDonationWithQuotaAvailable:
         )
 
     def test_donation_also_triggers_on_dte_zero(self):
-        """DTE=0 (already expired on the day) should also route to Donation."""
+        """DTE=0 (expires today) should still route to Donation."""
         result = assign_route(
             days_to_expiry=0,
             quantity=10.0,
@@ -428,20 +429,33 @@ class TestDefensiveFallback:
         assert "recommended_route" in result
         assert "discount_percent" in result
 
-    @pytest.mark.parametrize("dte", [0, -1, -5])
-    def test_expired_lot_routes_to_donation(self, dte):
-        """Expired lots (DTE ≤ 0) should be treated same as DTE=0 → Donation."""
+    def test_dte_zero_routes_to_donation(self):
+        """DTE=0 (expires today) is still eligible for same-day Donation."""
+        result = assign_route(
+            days_to_expiry=0,
+            quantity=50.0,
+            demand_forecast_3d=0.0,
+            unit_price_myr=20.00,
+        )
+        assert _route(result) == "Donation"
+        assert _channel(result) == DONATION_CHANNEL
+
+    @pytest.mark.parametrize("dte", [-1, -5, -100])
+    def test_negative_dte_routes_to_disposal(self, dte):
+        """Already-expired lots (DTE < 0) must route to Bio-Waste Disposal."""
         result = assign_route(
             days_to_expiry=dte,
             quantity=50.0,
             demand_forecast_3d=0.0,
             unit_price_myr=20.00,
         )
-        # Expired stock cannot be sold — should donate or aggressively clear
-        assert _route(result) in ("Donation", "Dynamic Markdown"), (
-            f"DTE={dte}: expired stock should not be 'Normal Sale', "
-            f"got '{_route(result)}'"
+        assert _route(result) == "Disposal", (
+            f"DTE={dte}: expired stock must route to 'Disposal', got '{_route(result)}'"
         )
+        assert _channel(result) == DISPOSAL_CHANNEL
+        assert _discount(result) == 0.0
+        assert _expected_value(result) == 0.0
+        assert _moral_hazard(result) is False
 
     def test_zero_quantity_does_not_crash(self):
         result = assign_route(
@@ -538,7 +552,7 @@ class TestBulkEvaluator:
     def test_route_values_are_valid(self, sample_df):
         from src.engine.rule_engine import evaluate_lot_dataframe
         result = evaluate_lot_dataframe(sample_df)
-        valid_routes = {"Normal Sale", "Dynamic Markdown", "Donation"}
+        valid_routes = {"Normal Sale", "Dynamic Markdown", "Donation", "Disposal"}
         invalid = set(result["recommended_route"].unique()) - valid_routes
         assert not invalid, f"Invalid route values found: {invalid}"
 
@@ -551,4 +565,51 @@ class TestBulkEvaluator:
         assert result["discount_percent"].between(0.0, 100.0).all(), (
             "discount_percent must always be in [0.0, 100.0]"
         )
+
+
+# ===========================================================================
+# TEST CASE 6 — Tier 3 ML Early-Warning Override (DTE > 3)
+# ===========================================================================
+
+class TestMlEarlyWarningOverride:
+    """
+    Spec: When DTE > 3 and demand is healthy, an XGBoost HIGH or MODERATE
+          spoilage warning still elevates the lot to proactive markdown (25% / 15%).
+    """
+
+    def test_high_ml_risk_overrides_safe_dte_to_25pct_markdown(self):
+        result = assign_route(
+            days_to_expiry=7,
+            quantity=20.0,
+            demand_forecast_3d=100.0,
+            unit_price_myr=20.00,
+            risk_label="HIGH",
+        )
+        assert _route(result) == "Dynamic Markdown"
+        assert _discount(result) == pytest.approx(0.25, rel=1e-4)
+        assert _channel(result) == "retail"
+        assert _moral_hazard(result) is False
+
+    def test_moderate_ml_risk_overrides_safe_dte_to_15pct_markdown(self):
+        result = assign_route(
+            days_to_expiry=7,
+            quantity=20.0,
+            demand_forecast_3d=100.0,
+            unit_price_myr=20.00,
+            risk_label="med",
+        )
+        assert _route(result) == "Dynamic Markdown"
+        assert _discount(result) == pytest.approx(0.15, rel=1e-4)
+        assert _channel(result) == "retail"
+
+    def test_low_ml_risk_with_healthy_demand_stays_normal_sale(self):
+        result = assign_route(
+            days_to_expiry=7,
+            quantity=20.0,
+            demand_forecast_3d=100.0,
+            unit_price_myr=20.00,
+            risk_label="LOW",
+        )
+        assert _route(result) == "Normal Sale"
+        assert _discount(result) == 0.0
 

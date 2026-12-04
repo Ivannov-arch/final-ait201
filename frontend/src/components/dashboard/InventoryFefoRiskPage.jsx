@@ -411,7 +411,8 @@ export default function InventoryFefoRiskPage({
             unit_price_myr: price,
             demand_forecast_3d: mlDemand3d,
             total_surplus_volume: 0,
-            cumulative_donated_volume: 0
+            cumulative_donated_volume: 0,
+            risk_label: b.riskType || b.risk || null
           })
         })
       })
@@ -428,7 +429,8 @@ export default function InventoryFefoRiskPage({
             unit_price_myr: price,
             demand_forecast_3d: qty * 0.6,
             total_surplus_volume: 0,
-            cumulative_donated_volume: 0
+            cumulative_donated_volume: 0,
+            risk_label: b.riskType || b.risk || null
           })
         })
           .then(r => r.json())

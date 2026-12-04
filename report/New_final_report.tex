@@ -502,12 +502,12 @@ When surplus food is flagged for donation, Module~3 estimates shipment weight, s
         \item \emph{Chilled Van ($25$--$200$~kg):} Dedicated refrigerated van operating at $0^\circ\text{C}$ to $4^\circ\text{C}$ for fresh produce, dairy, and medium-volume perishables.
         \item \emph{Heavy Food Bank Truck ($> 200$~kg):} Multi-temperature freight truck equipped for bulk palletized clearance and deep-frozen inventory ($< -18^\circ\text{C}$).
     \end{itemize}
-    \item \textbf{Matching to a food bank partner:} Shipments are matched to verified Klang Valley partners based on accepted food categories and available cold storage. The three partners with stated capacities provide 2,500~kg in total:
+    \item \textbf{Matching to a food bank partner:} Shipments are matched to verified Klang Valley partners based on accepted food categories, available capacity, and cold-chain support. The active dispatch module routes to four primary partners providing 1,670~kg of total capacity (drawn from a 20-partner Klang Valley directory in \texttt{data/processed/receivers\_list.csv} and 15 seeded records in \texttt{database/seed\_receivers.sql}):
     \begin{itemize}[leftmargin=14pt, itemsep=1.5pt]
-        \item \emph{The Lost Food Project (TLFP):} Seksyen 5 Kota Damansara; 800~kg capacity; accepts dry goods, grains, and produce.
-        \item \emph{Yayasan Food Bank Malaysia:} Bukit Jelutong, Shah Alam; 1,200~kg capacity; accepts ambient and cold-chain goods.
-        \item \emph{Kechara Soup Kitchen:} Jalan Imbi, Kuala Lumpur; 500~kg capacity; accepts cooked food and fast-moving groceries.
-        \item \emph{Pit Stop Community Cafe:} Chinatown KL; accepts ambient pantry and bakery items.
+        \item \emph{The Lost Food Project (TLFP):} Seksyen 5, Kota Damansara, Petaling Jaya; 500~kg capacity (cold storage available); accepts perishable and dry categories.
+        \item \emph{Yayasan Food Bank Malaysia:} Seksyen 15, Shah Alam, Selangor; 800~kg capacity (cold storage available); accepts produce, dairy, meat, and dry goods.
+        \item \emph{Kechara Soup Kitchen:} Jalan Imbi, Bukit Bintang, Kuala Lumpur; 250~kg capacity; accepts vegetables, fruits, bakery, and prepared food.
+        \item \emph{Dapur Jalanan Kuala Lumpur:} Panggung Anniversary, Kuala Lumpur; 120~kg capacity; accepts bakery, prepared food, and fruits.
     \end{itemize}
     \item \textbf{Planning the route:} FreshGuard uses OSRM (Open Source Routing Machine)~\cite{osrm} to calculate the actual road distance and estimated travel time to the food bank. If the request takes more than 1.5 seconds, the system falls back to a straight-line distance calculation with an assumed urban speed of 35~km/h.
 \end{enumerate}
@@ -542,16 +542,16 @@ FreshGuard uses the same decision logic in the Python backend (\texttt{src/engin
     \end{itemize}
 \end{enumerate}
 
-Donated batches are tagged with \texttt{channel='closed\_ngo'} to prevent them from being re-listed on retail shelves. All 45 automated tests pass, covering edge cases, boundary values, and moral-hazard redirections (\texttt{tests/test\_rule\_engine.py}).
+Donated batches are tagged with \texttt{channel='closed\_ngo'} to prevent them from being re-listed on retail shelves. All 39 automated test methods (49 parametrized test cases) pass, covering edge cases, boundary values, post-expiry disposal, ML early-warning overrides, and moral-hazard redirections (\texttt{tests/test\_rule\_engine.py}).
 
 \subsection{The Cloud Database and API}
-FreshGuard stores all data in a cloud PostgreSQL database hosted on Supabase (Singapore region, \texttt{ap-southeast-1}), which provides fast response times (under 35~ms) for Malaysian users. The database has five tables:
+FreshGuard stores all data in a cloud PostgreSQL database hosted on Supabase (Singapore region, \texttt{ap-southeast-1}), which provides fast response times (under 35~ms) for Malaysian users. The database defines five tables (plus the \texttt{v\_dashboard\_summary} KPI view) in \texttt{database/schema.sql}:
 \begin{itemize}[leftmargin=18pt, itemsep=2pt]
-    \item \texttt{inventory\_master}: Tracks stock for each product, including expiry info, stock pressure, and ML risk scores;
-    \item \texttt{dispatch\_log}: Records every food bank delivery, including route distance, vehicle type, and partner ID;
-    \item \texttt{simulation\_events}: Stores the 2,644 simulated store events with timestamps;
-    \item \texttt{food\_banks}: Contains the location, storage capacity, and opening hours for each Klang Valley partner;
-    \item \texttt{ml\_evaluation\_metrics}: Saves model benchmark results for tracking over time.
+    \item \texttt{batches}: Tracks stock for each lot and product, including expiry dates, stock pressure, ML risk scores, and clearance routes;
+    \item \texttt{simulation\_events}: Stores the 2,644 simulated store lifecycle events with timestamps;
+    \item \texttt{receivers}: Contains the location, storage capacity, and accepted food categories for Klang Valley food bank and NGO partners;
+    \item \texttt{dispatch\_log}: Records every food bank delivery, including OSRM route distance, ETA, polyline geometry, and receiver ID;
+    \item \texttt{cluster\_results}: Stores K-Means store and product-category waste segmentation outputs.
 \end{itemize}
 Each table has access rules so that users can only see or change data they are allowed to. A FastAPI web server (\texttt{backend/main.py}) connects the web app to the data and models through four main endpoints: \texttt{/api/spoilage/predict} for risk scoring, \texttt{/api/forecast/products} for demand forecasts, \texttt{/api/recommend} for clearance advice, and \texttt{/api/dispatch} for logging deliveries.
 

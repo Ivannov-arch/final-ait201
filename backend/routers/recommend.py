@@ -27,6 +27,7 @@ def recommend_action(payload: Dict[str, Any] = Body(...)):
     demand = float(payload.get("demand_forecast_3d", payload.get("forecast_demand", 15.0)))
     total_surplus = float(payload.get("total_surplus_volume", 100.0))
     donated_so_far = float(payload.get("cumulative_donated_volume", 0.0))
+    risk_label = payload.get("risk_label") or payload.get("riskType") or payload.get("risk")
 
     decision = assign_route(
         days_to_expiry=dte,
@@ -34,7 +35,8 @@ def recommend_action(payload: Dict[str, Any] = Body(...)):
         demand_forecast_3d=demand,
         unit_price_myr=unit_price,
         total_surplus_volume=total_surplus,
-        cumulative_donated_volume=donated_so_far
+        cumulative_donated_volume=donated_so_far,
+        risk_label=risk_label,
     )
 
     return {

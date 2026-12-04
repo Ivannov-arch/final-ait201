@@ -6,13 +6,16 @@ Goal 6 Base+ (Dynamic Markdown + Anti-Moral-Hazard)
 
 This module implements the core clearance-decision engine for the
 Dynamic Food Clearing House system. It classifies each inventory lot
-into one of three Base routes:
+into one of four routes:
 
-    1. Normal Sale      — Full-price sale (DTE > 3 days)
-    2. Dynamic Markdown — Tiered discount 15–40% (1 < DTE <= 3 days)
-    3. Donation         — Closed transfer to NGO/food bank (DTE <= 1 day)
+    0. Disposal         — Bio-waste / composting for expired stock (DTE < 0)
+    1. Normal Sale      — Full-price sale (DTE > 3 days, non-surplus)
+    2. Dynamic Markdown — Tiered discount 15–40% (1 < DTE <= 3 days, or DTE > 3 surplus)
+    3. Donation         — Closed transfer to NGO/food bank (0 <= DTE <= 1 day)
 
-Anti-Moral-Hazard Rules (Retail Channel Segregation):
+Anti-Moral-Hazard & Food Safety Rules:
+  - Expired stock (DTE < 0) is strictly routed to Disposal ("waste_compost");
+    retail markdown and food-bank donation are prohibited under Food Act 1983.
   - Donations are always "closed_ngo" channel; never displayed on retail shelves.
   - Maximum 30% of a store's total surplus volume may be donated.
     Lots that would breach the cap are redirected to aggressive markdown (50%).
@@ -49,6 +52,7 @@ from typing import Any
 DONATION_QUOTA_CAP: float = 0.30     # max 30 % of total surplus may be donated
 MARKDOWN_AGGRESSIVE: float = 0.50    # discount applied when donation quota exceeded
 DONATION_CHANNEL: str = "closed_ngo" # never shown on retail shelves
+DISPOSAL_CHANNEL: str = "waste_compost"  # bio-waste / composting for DTE < 0
 
 # Tiered markdown schedule based on days-to-expiry
 # Key   = days_to_expiry (int)
@@ -58,6 +62,28 @@ MARKDOWN_TIERS: dict[int, float] = {
     2: 0.25,   # 2 days left → 25 % off
     1: 0.40,   # 1 day  left → 40 % off  (last-chance markdown before donation)
 }
+
+# Proactive Tier-3 early-warning markdown triggered by XGBoost spoilage risk
+ML_OVERRIDE_DISCOUNTS: dict[str, float] = {
+    "HIGH": 0.25,      # early 25 % markdown when ML flags HIGH spoilage risk (DTE > 3)
+    "MODERATE": 0.15,  # early 15 % markdown when ML flags MODERATE spoilage risk (DTE > 3)
+}
+
+
+def _normalize_risk_label(risk_label: Any) -> str | None:
+    """Normalize ML/UI risk tier strings ('high', 'High Risk', 'med', etc.) to HIGH/MODERATE/LOW."""
+    if risk_label is None:
+        return None
+    s = str(risk_label).strip().upper()
+    if not s or s in ("NONE", "NAN", "NULL"):
+        return None
+    if "HIGH" in s or "CRITICAL" in s:
+        return "HIGH"
+    if "MODERATE" in s or s == "MED" or s.startswith("MED "):
+        return "MODERATE"
+    if "LOW" in s:
+        return "LOW"
+    return None
 
 
 # ---------------------------------------------------------------------------
@@ -71,6 +97,7 @@ def assign_route(
     unit_price_myr: float,
     total_surplus_volume: float = 0.0,
     cumulative_donated_volume: float = 0.0,
+    risk_label: str | None = None,
 ) -> dict[str, Any]:
     """
     Evaluate a single inventory lot and determine its optimal clearance route.
@@ -78,8 +105,9 @@ def assign_route(
     Parameters
     ----------
     days_to_expiry : int
-        Remaining shelf-life in whole days. Negative values are treated as 0
-        (already-expired stock, routes to Donation / aggressive markdown).
+        Remaining shelf-life in whole days. Negative values (DTE < 0)
+        indicate already-expired stock and route strictly to "Disposal"
+        ("waste_compost") with markdown and donation disabled.
     quantity : float
         Lot size in kg or units.
     demand_forecast_3d : float
@@ -93,34 +121,57 @@ def assign_route(
     cumulative_donated_volume : float, optional
         Volume already earmarked for donation in this evaluation run, *before*
         this lot is processed. Used to check whether the cap is still open.
+    risk_label : str | None, optional
+        Spoilage risk prediction from the Dual-Weighted XGBoost classifier
+        ("HIGH", "MODERATE", "LOW", or UI variants). When DTE > 3 and
+        risk_label is "HIGH" or "MODERATE", triggers proactive Tier-3
+        early-warning markdown (25% or 15%) even without stock surplus.
 
     Returns
     -------
     dict with keys:
-        recommended_route     : str   — "Normal Sale" | "Dynamic Markdown" | "Donation"
+        recommended_route     : str   — "Normal Sale" | "Dynamic Markdown" | "Donation" | "Disposal"
         discount_percent      : float — 0.0–100.0 (e.g. 25.0 = 25 %)
         discount_fraction     : float — 0.0–1.0 (e.g. 0.25 = 25 %)
         discounted_price_myr  : float — effective per-unit price after discount
         expected_value_myr    : float — total financial realisation for the lot
-        channel               : str   — "retail" | "closed_ngo"
+        channel               : str   — "retail" | "closed_ngo" | "waste_compost"
         moral_hazard_flag     : bool  — True if donation cap was breached and
                                         lot was redirected to aggressive markdown
         reason                : str   — human-readable decision rationale
     """
     # --- Defensive input normalisation ---
-    dte = max(int(days_to_expiry), 0)
+    raw_dte = int(days_to_expiry)
     qty = max(float(quantity), 0.0)
     price = max(float(unit_price_myr), 0.0)
     demand = max(float(demand_forecast_3d), 0.0)
-
-    # Determine whether the lot is in surplus (stock > forecast demand)
-    is_surplus: bool = qty > demand
 
     # -----------------------------------------------------------------------
     # Route Decision Tree (FEFO Priority)
     # -----------------------------------------------------------------------
 
-    # 1. DONATION — imminent expiry (DTE ≤ 1); prefer donation if quota allows
+    # 0. DISPOSAL — already expired (DTE < 0): Food Act 1983 safety gate
+    if raw_dte < 0:
+        return _make_result(
+            route="Disposal",
+            discount=0.0,
+            price=price,
+            qty=qty,
+            channel=DISPOSAL_CHANNEL,
+            moral_hazard=False,
+            reason=(
+                f"Product expired ({abs(raw_dte)}d ago). Food safety regulations "
+                f"(Food Act 1983) strictly prohibit retail markdown or food-bank "
+                f"donation. Route to licensed bio-waste/composting."
+            ),
+        )
+
+    dte = raw_dte
+
+    # Determine whether the lot is in surplus (stock > forecast demand)
+    is_surplus: bool = qty > demand
+
+    # 1. DONATION — imminent expiry (0 <= DTE <= 1); prefer donation if quota allows
     if dte <= 1:
         return _route_donation_or_cap(
             dte=dte,
@@ -146,7 +197,24 @@ def assign_route(
             ),
         )
 
-    # 3. SHELF LIFE > 3 DAYS
+    # 3. SHELF LIFE > 3 DAYS — Tier 3 Proactive Clearance & ML Early-Warning Override
+    normalized_risk = _normalize_risk_label(risk_label)
+    if normalized_risk in ML_OVERRIDE_DISCOUNTS:
+        discount = ML_OVERRIDE_DISCOUNTS[normalized_risk]
+        return _make_result(
+            route="Dynamic Markdown",
+            discount=discount,
+            price=price,
+            qty=qty,
+            channel="retail",
+            moral_hazard=False,
+            reason=(
+                f"DTE={dte}d, but ML Early-Warning flagged {normalized_risk} spoilage risk. "
+                f"Proactive {discount*100:.0f}% markdown recommended → "
+                f"RM {price * (1 - discount):.2f}/unit."
+            ),
+        )
+
     if is_surplus:
         discount = 0.15
         return _make_result(
@@ -249,7 +317,7 @@ def _make_result(
 ) -> dict[str, Any]:
     """Assemble the standard result dictionary."""
     discounted_price = price * (1.0 - discount)
-    expected_value = discounted_price * qty if route != "Donation" else 0.0
+    expected_value = discounted_price * qty if route not in ("Donation", "Disposal") else 0.0
 
     return {
         "recommended_route": route,
@@ -271,6 +339,7 @@ def evaluate_lot_dataframe(
     df: "pandas.DataFrame",  # type: ignore[name-defined]
     demand_col: str = "demand_forecast_3d",
     fallback_demand: float = 0.0,
+    risk_col: str = "risk_label",
 ) -> "pandas.DataFrame":  # type: ignore[name-defined]
     """
     Apply assign_route() to every row of a lot DataFrame (e.g. lots_base.csv).
@@ -308,9 +377,9 @@ def evaluate_lot_dataframe(
         demand_col_actual = demand_col
 
     # Pre-compute per-store total surplus volume (used for donation quota)
-    # Surplus = lots where qty > demand
+    # Surplus = non-expired lots (DTE >= 0) where qty > demand
     def _surplus_flag(row: "pd.Series") -> bool:  # type: ignore[name-defined]
-        return float(row["quantity"]) > float(row[demand_col_actual])
+        return int(row["days_to_expiry"]) >= 0 and float(row["quantity"]) > float(row[demand_col_actual])
 
     result_df["_is_surplus"] = result_df.apply(_surplus_flag, axis=1)
     store_surplus_volume = (
@@ -336,6 +405,7 @@ def evaluate_lot_dataframe(
             unit_price_myr=float(row["unit_price_myr"]),
             total_surplus_volume=total_surplus,
             cumulative_donated_volume=donated_so_far,
+            risk_label=row.get(risk_col) if risk_col in result_df.columns else None,
         )
 
         # Update cumulative donation tracker for this store

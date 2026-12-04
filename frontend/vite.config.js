@@ -1271,11 +1271,17 @@ function createApiMiddleware() {
         const demand = Math.max(parseFloat(body.demand_forecast_3d) || 0, 0)
         const totalSurplus   = Math.max(parseFloat(body.total_surplus_volume)    || 0, 0)
         const donatedSoFar   = Math.max(parseFloat(body.cumulative_donated_volume) || 0, 0)
+        const rawRisk        = String(body.risk_label ?? body.riskType ?? body.risk ?? '').trim().toUpperCase()
+        const normalizedRisk = (rawRisk.includes('HIGH') || rawRisk.includes('CRITICAL')) ? 'HIGH'
+          : (rawRisk.includes('MODERATE') || rawRisk === 'MED' || rawRisk.startsWith('MED ')) ? 'MODERATE'
+          : (rawRisk.includes('LOW')) ? 'LOW'
+          : null
 
         // ── Person 4 Rule Engine constants ──────────────────────────────────
         const DONATION_QUOTA_CAP = 0.30   // max 30% of total surplus can be donated
         const MARKDOWN_AGGRESSIVE = 0.50  // applied when donation quota is full
         const MARKDOWN_TIERS = { 3: 0.15, 2: 0.25, 1: 0.40 }  // DTE → discount
+        const ML_OVERRIDE_DISCOUNTS = { HIGH: 0.25, MODERATE: 0.15 }
 
         const isSurplus = qty > demand
 
@@ -1304,7 +1310,11 @@ function createApiMiddleware() {
           route = 'Dynamic Markdown'; channel = 'retail'; moralHazard = false
           reason = `DTE=${dte}d surplus lot. Tiered markdown: ${(discount * 100).toFixed(0)}% off → RM ${(price * (1 - discount)).toFixed(2)}/unit.`
 
-        // 3. Safe Shelf Life (DTE > 3)
+        // 3. Safe Shelf Life (DTE > 3) — Tier 3 ML Early-Warning Override or surplus check
+        } else if (normalizedRisk && ML_OVERRIDE_DISCOUNTS[normalizedRisk]) {
+          discount = ML_OVERRIDE_DISCOUNTS[normalizedRisk]
+          route = 'Dynamic Markdown'; channel = 'retail'; moralHazard = false
+          reason = `DTE=${dte}d, but ML Early-Warning flagged ${normalizedRisk} spoilage risk. Proactive ${(discount * 100).toFixed(0)}% markdown recommended → RM ${(price * (1 - discount)).toFixed(2)}/unit.`
         } else {
           if (isSurplus) {
             discount = 0.15
@@ -1317,7 +1327,7 @@ function createApiMiddleware() {
         }
 
         // Tiered markdown preview for the UI (shows what markdown gives even if donation is recommended)
-        const markdownTierFraction = dte <= 1 ? (moralHazard ? 0.50 : 0.40) : (MARKDOWN_TIERS[dte] || 0.15)
+        const markdownTierFraction = dte <= 1 ? (moralHazard ? 0.50 : 0.40) : (MARKDOWN_TIERS[dte] || (discount > 0 ? discount : 0.15))
         const markdownPrice = parseFloat((price * (1 - markdownTierFraction)).toFixed(2))
         const markdownValue = parseFloat((markdownPrice * qty).toFixed(2))
 
