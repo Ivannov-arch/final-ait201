@@ -73,6 +73,52 @@ RECEIVERS = [
 ]
 
 
+def _get_receivers() -> list[dict]:
+    """Fetch active receivers from Supabase Cloud, falling back to local RECEIVERS."""
+    supabase_url = get_supabase_url()
+    supabase_key = get_supabase_key()
+    if supabase_url and supabase_key:
+        try:
+            resp = requests.get(
+                f"{supabase_url}/rest/v1/receivers?select=*&is_active=eq.true&order=receiver_id.asc",
+                headers={
+                    "apikey": supabase_key,
+                    "Authorization": f"Bearer {supabase_key}",
+                },
+                timeout=3,
+            )
+            if resp.ok:
+                rows = resp.json()
+                if isinstance(rows, list) and rows:
+                    normalized = []
+                    for r in rows:
+                        cap = float(r.get("capacity") or 200.0)
+                        occ = float(r.get("current_occupancy") or 0.0)
+                        cats = r.get("accepted_categories") or ["Produce", "Bakery"]
+                        normalized.append({
+                            "id": r.get("receiver_id"),
+                            "name": r.get("name"),
+                            "location": r.get("address") or "",
+                            "lat": float(r.get("lat") or 3.1448),
+                            "lng": float(r.get("lng") or 101.7139),
+                            "capacity_kg": cap,
+                            "available_kg": max(0.0, round(cap - occ, 1)),
+                            "cold_storage": bool(r.get("cold_storage", False)),
+                            "accepted_categories": cats if isinstance(cats, list) else [str(cats)],
+                        })
+                    return normalized
+        except Exception:
+            pass
+    return RECEIVERS
+
+
+@router.get("/api/receivers")
+def list_receivers():
+    """Returns active Klang Valley food bank receivers (Supabase Cloud with fallback)."""
+    receivers = _get_receivers()
+    return {"status": "success", "total": len(receivers), "receivers": receivers}
+
+
 def _haversine_distance_km(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
     """Fallback straight-line calculation in km."""
     r = 6371.0
@@ -133,9 +179,10 @@ def get_dispatch_route(batch_id: str, weather: Optional[str] = "Sunny"):
     # 2. Smart Receiver Matching
     cat = str(batch.get("category", "")).lower()
     requires_cold = cargo_specs["cold_chain_required"]
+    receivers = _get_receivers()
 
     matched_receiver = None
-    for r in RECEIVERS:
+    for r in receivers:
         # Check cold storage requirement
         if requires_cold and not r["cold_storage"]:
             continue
@@ -147,7 +194,7 @@ def get_dispatch_route(batch_id: str, weather: Optional[str] = "Sunny"):
 
     # If no cold storage match, take largest capacity receiver
     if not matched_receiver:
-        matched_receiver = max(RECEIVERS, key=lambda x: x["available_kg"])
+        matched_receiver = max(receivers, key=lambda x: x["available_kg"])
 
     # 3. Compute OSRM Route
     route_info = _fetch_osrm_route(

@@ -92,16 +92,17 @@ def transform_batches(
                       "risk_label", "demand_forecast_3d", "waste_risk_score", "uom"]
     if os.path.exists(canonical_path):
         print(f"  [batches] Merging canonical enrichments from {os.path.basename(canonical_path)} …")
-        can = pd.read_csv(canonical_path)[canonical_cols]
-        # Standardized batch_id is LOT-XXXX everywhere (BUG-INV-01)
-        can = can.reset_index(drop=True)
-        lots = lots.reset_index(drop=True)
-        for col in canonical_cols:
-            if col == "batch_id":
-                lots["batch_id"] = lots["lot_id"]   # Authoritative ID format: LOT-XXXX
-            elif col in can.columns:
-                lots[col] = can[col]
-        print(f"  [batches] Canonical merge complete.")
+        can = pd.read_csv(canonical_path)[canonical_cols].drop_duplicates(subset=["batch_id"], keep="first")
+        # Standardized batch_id is LOT-XXXX everywhere (BUG-INV-01); join by key, never by row index
+        lots["lot_id"] = lots["lot_id"].astype(str).str.strip()
+        can["batch_id"] = can["batch_id"].astype(str).str.strip()
+        lots = lots.merge(can, left_on="lot_id", right_on="batch_id", how="left", suffixes=("", "_can"))
+        lots["batch_id"] = lots["batch_id"].fillna(lots["lot_id"])
+        lots["product_id"] = lots["product_id"].fillna("SKU-" + lots["lot_id"])
+        lots["canonical_category"] = lots["canonical_category"].fillna(lots["category"])
+        lots["risk_label"] = lots["risk_label"].fillna("LOW")
+        lots["uom"] = lots["uom"].fillna("unit")
+        print(f"  [batches] Canonical merge complete ({lots['batch_id'].notna().sum()} matched).")
     else:
         print(f"  [batches] WARNING: {canonical_path} not found — using lot_id as batch_id.")
         lots["batch_id"]           = lots["lot_id"]
@@ -213,7 +214,7 @@ def validate_batches(records: list[dict]) -> None:
             errors.append(f"Row {i} ({rec.get('batch_id')}): negative quantity")
         if rec.get("unit_price_myr", -1) < 0:
             errors.append(f"Row {i} ({rec.get('batch_id')}): negative unit_price_myr")
-        if rec.get("recommended_route") not in ("Normal Sale", "Dynamic Markdown", "Donation"):
+        if rec.get("recommended_route") not in ("Normal Sale", "Dynamic Markdown", "Donation", "Disposal"):
             errors.append(f"Row {i} ({rec.get('batch_id')}): invalid recommended_route '{rec.get('recommended_route')}'")
     if errors:
         raise ValueError(f"Batch validation failed ({len(errors)} error(s)):\n" + "\n".join(errors[:10]))

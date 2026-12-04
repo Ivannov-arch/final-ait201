@@ -8,7 +8,7 @@ Endpoint: POST /api/recommend
 from fastapi import APIRouter, Body
 from typing import Dict, Any
 
-from src.engine.rule_engine import assign_route
+from src.engine.rule_engine import assign_route, MARKDOWN_TIERS, MARKDOWN_AGGRESSIVE
 
 router = APIRouter(
     tags=["Clearance Recommendation"]
@@ -39,6 +39,17 @@ def recommend_action(payload: Dict[str, Any] = Body(...)):
         risk_label=risk_label,
     )
 
+    moral_hazard = bool(decision.get("moral_hazard_flag", False))
+    actual_frac = float(decision.get("discount_fraction") or 0.0)
+    if dte < 0:
+        preview_frac = 0.0
+    elif dte <= 1:
+        preview_frac = MARKDOWN_AGGRESSIVE if moral_hazard else MARKDOWN_TIERS[1]
+    else:
+        preview_frac = MARKDOWN_TIERS.get(dte, actual_frac if actual_frac > 0 else 0.15)
+    preview_price = 0.0 if dte < 0 else round(max(unit_price, 0.0) * (1.0 - preview_frac), 2)
+    preview_value = round(preview_price * max(qty, 0.0), 2)
+
     return {
         "status": "success",
         "recommended_route": decision.get("recommended_route"),
@@ -46,7 +57,14 @@ def recommend_action(payload: Dict[str, Any] = Body(...)):
         "discount_fraction": decision.get("discount_fraction"),
         "discounted_price_myr": decision.get("discounted_price_myr"),
         "channel": decision.get("channel"),
-        "moral_hazard_flag": decision.get("moral_hazard_flag", False),
+        "moral_hazard_flag": moral_hazard,
         "reason": decision.get("reason"),
-        "expected_value_myr": decision.get("expected_value_myr")
+        "expected_value_myr": decision.get("expected_value_myr"),
+        "markdown_preview": {
+            "discount_percent": round(preview_frac * 100.0, 1),
+            "discount_fraction": round(preview_frac, 4),
+            "discounted_price_myr": preview_price,
+            "expected_value_myr": preview_value,
+        },
+        "source": "rule-engine-v1",
     }

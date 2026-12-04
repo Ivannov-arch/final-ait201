@@ -301,7 +301,8 @@ For each broken row:
 | 2026-12-04 | Rule Engine Tier 0 (`DTE < 0` Disposal) & Tier 3 ML Override + 39/49 tests | ✅ Completed (`92a1b09`) |
 | 2026-12-04 | EDA figures regenerated from cleaned datasets & LaTeX/`main.md` synced | ✅ Completed (`92a1b09`, `decd599`) |
 | 2026-12-04 | Person 4 Critical fixes (env, schema, receivers, `/api/recommend`, dedup) | ✅ Code & SQL migration done; re-run `upload_batches.py` live to refresh `discount_percent` |
-| 2026-12-04 | Person 4 High/Medium/Phase 2 items (`P4-API-03`, `P4-RE-02..05`, `P4-ING-01`) | ⚠️ Documented in `docs/PERSON_4_FIXING.md` — pending implementation |
+| 2026-12-04 | Person 4 High fixes (`P4-API-03`, `P4-RE-02`, `P4-RE-03`, `BatchResponse.source`) | ✅ Implemented & verified (52/52 tests passed; live `/api/batches` returned 200 Supabase rows) |
+| 2026-12-04 | Person 4 Medium/Phase 2 items (`P4-DB-03`, `P4-DB-05`, `P4-RE-04`, `P4-ING-01`, `P4-RE-05`) | ⚠️ Documented in `docs/PERSON_4_FIXING.md` — pending implementation |
 
 ---
 
@@ -397,6 +398,21 @@ Audited all Person 4 modules (`src/engine/`, `src/ingest/`, `database/`, `.env`)
 - Executed `database/migrate_person4_critical.sql` and `database/seed_receivers.sql` in Supabase SQL Editor.
 - Identified and deleted 990 orphaned `CAN-*` duplicate rows from `public.batches` (0 references in `dispatch_log`/`simulation_events`), restoring `v_dashboard_summary` to **990** `LOT-*` batches.
 - Verified `pytest tests/test_rule_engine.py -v` (**45/45 passed**) and `python src/ingest/upload_batches.py --dry-run` (**990 batches / 2,644 events validated**).
+
+---
+
+### [FIX] Person 4 High Tier — Supabase Service Wiring, Rule Parity & Key-Based Merge 🔧
+**Files updated:**
+- `backend/services/dashboard_service.py`, `backend/schemas/dashboard.py`: Wired `GET /api/dashboard/summary` to query Supabase `v_dashboard_summary` (plus expired batch kg) with local master fallback.
+- `backend/services/batch_service.py`, `backend/schemas/batch.py`: Wired `get_batches()`, `get_batch_by_id()`, `save_batch_to_csv()`, `update_batch()`, and `delete_batch()` to Supabase `batches` (with local JSON/CSV fallback), and added `source: Optional[str] = None` to `BatchResponse` so FastAPI preserves `"source": "supabase_cloud"`.
+- `backend/routers/dispatch.py`, `frontend/vite.config.js`, `frontend/src/components/dashboard/DispatchPage.jsx`: Added `GET /api/receivers` (reading active `receivers` from Supabase with fallback) and connected `DispatchPage.jsx` + OSRM receiver matching to live receivers.
+- `src/engine/rule_engine.py`, `backend/routers/recommend.py`, `frontend/vite.config.js`, `frontend/src/components/dashboard/DashboardPage.jsx`, `frontend/src/components/dashboard/InventoryFefoRiskPage.jsx`: Set `discounted_price_myr = 0.0` for `Donation`/`Disposal`, aligned Python & JS `POST /api/recommend` responses with truthful top-level values + `markdown_preview` for UI cards, and added `store_id` default guard in `evaluate_lot_dataframe()`.
+- `src/ingest/upload_batches.py`, `src/engine/evaluate_inventory.py`, `tests/test_rule_engine.py`: Replaced positional CSV merge in `transform_batches()` with key join on `lot_id == batch_id`, added `"Disposal"` to `validate_batches()` and `_print_report()`, and added 3 regression tests (`TestHighPriorityRegressions`).
+
+**Verification:**
+- `pytest tests/test_rule_engine.py -v`: **52/52 passed**.
+- `python src/ingest/upload_batches.py --dry-run`: **990 canonical matches** and 2,644 events validated.
+- Live `uvicorn backend.main:app --reload` check: `GET /api/batches` returned 200 batches from Supabase (`BatchResponse.source` added afterwards so `"source": "supabase_cloud"` is serialized).
 
 ---
 

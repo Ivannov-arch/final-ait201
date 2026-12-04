@@ -164,8 +164,8 @@ export default function DashboardPage({ onNavigateHome }) {
     let earnedValue = 0
 
     if (actionType === 'markdown') {
-      // Use Person 4 Rule Engine discount if available, else fallback to 30%
-      const discountFraction = ruleDecision?.discount_fraction ?? 0.30
+      // Use Person 4 Rule Engine markdown preview/discount if available, else fallback to 30%
+      const discountFraction = ruleDecision?.markdown_preview?.discount_fraction ?? ruleDecision?.discount_fraction ?? 0.30
       const discountPct = Math.round(discountFraction * 100)
       const discountedPrice = (pricePerUnit * (1 - discountFraction)).toFixed(2)
       const batchValue = pricePerUnit * qtyNum

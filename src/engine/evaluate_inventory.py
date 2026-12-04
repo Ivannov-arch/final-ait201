@@ -132,7 +132,7 @@ def _print_report(df: pd.DataFrame) -> None:
     print(f"\n{sep}")
     print(f"  CLEARANCE ROUTE SUMMARY  ({total:,} lots)")
     print(f"{sep}")
-    for route in ["Normal Sale", "Dynamic Markdown", "Donation"]:
+    for route in ["Normal Sale", "Dynamic Markdown", "Donation", "Disposal"]:
         count = route_counts.get(route, 0)
         pct   = count / total * 100 if total > 0 else 0
         bar   = "█" * int(pct / 2)

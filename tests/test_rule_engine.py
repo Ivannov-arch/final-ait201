@@ -613,3 +613,63 @@ class TestMlEarlyWarningOverride:
         assert _route(result) == "Normal Sale"
         assert _discount(result) == 0.0
 
+
+class TestHighPriorityRegressions:
+    """Regression coverage for P4-RE-02 and P4-RE-03 fixes."""
+
+    def test_disposal_discounted_price_is_zero(self):
+        result = assign_route(
+            days_to_expiry=-2,
+            quantity=10.0,
+            demand_forecast_3d=5.0,
+            unit_price_myr=25.00,
+        )
+        assert result["recommended_route"] == "Disposal"
+        assert result["discounted_price_myr"] == 0.0
+        assert result["expected_value_myr"] == 0.0
+
+    def test_evaluate_lot_dataframe_without_store_id_column(self):
+        import pandas as pd
+        from src.engine.rule_engine import evaluate_lot_dataframe
+
+        df = pd.DataFrame([
+            {"lot_id": "X-1", "days_to_expiry": 2, "quantity": 20.0, "unit_price_myr": 5.0},
+            {"lot_id": "X-2", "days_to_expiry": 1, "quantity": 5.0, "unit_price_myr": 8.0},
+        ])
+        out = evaluate_lot_dataframe(df)
+        assert len(out) == 2
+        assert list(out["recommended_route"]) == ["Dynamic Markdown", "Donation"]
+
+    def test_upload_batches_merges_by_lot_id_not_row_position(self, tmp_path):
+        import pandas as pd
+        from src.ingest.upload_batches import transform_batches
+
+        lots_csv = tmp_path / "lots.csv"
+        can_csv = tmp_path / "can.csv"
+        pd.DataFrame([
+            {
+                "lot_id": "LOT-1002", "product_name": "Tomato", "category": "Produce",
+                "quantity": 12, "expiry_date": "2026-12-10", "unit_price_myr": 4.5,
+                "store_id": "MY-KL-001", "date_received": "2026-12-01",
+                "shelf_life_days": 9, "days_to_expiry": 2, "turnover_ratio": 1.2,
+                "stock_pressure": 0.8, "reorder_level": 10,
+                "recommended_route": "Dynamic Markdown", "discount_percent": 25.0,
+                "discounted_price_myr": 3.38, "expected_value_myr": 40.56,
+                "channel": "retail", "moral_hazard_flag": False,
+            }
+        ]).to_csv(lots_csv, index=False)
+        pd.DataFrame([
+            {"batch_id": "LOT-1000", "product_id": "SKU-WRONG", "canonical_category": "Dairy",
+             "risk_label": "LOW", "demand_forecast_3d": 99.0, "waste_risk_score": 0.1, "uom": "pack"},
+            {"batch_id": "LOT-1002", "product_id": "SKU-RIGHT", "canonical_category": "Vegetables",
+             "risk_label": "HIGH", "demand_forecast_3d": 5.0, "waste_risk_score": 0.9, "uom": "kg"},
+        ]).to_csv(can_csv, index=False)
+
+        records = transform_batches(str(lots_csv), str(can_csv))
+        assert len(records) == 1
+        assert records[0]["batch_id"] == "LOT-1002"
+        assert records[0]["product_id"] == "SKU-RIGHT"
+        assert records[0]["risk_label"] == "HIGH"
+        assert records[0]["uom"] == "kg"
+
+

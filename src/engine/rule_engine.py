@@ -316,8 +316,8 @@ def _make_result(
     reason: str,
 ) -> dict[str, Any]:
     """Assemble the standard result dictionary."""
-    discounted_price = price * (1.0 - discount)
-    expected_value = discounted_price * qty if route not in ("Donation", "Disposal") else 0.0
+    discounted_price = 0.0 if route in ("Donation", "Disposal") else price * (1.0 - discount)
+    expected_value = 0.0 if route in ("Donation", "Disposal") else discounted_price * qty
 
     return {
         "recommended_route": route,
@@ -366,6 +366,8 @@ def evaluate_lot_dataframe(
 
     # Sort deterministically by days_to_expiry so nearest-expiry batches get quota prioritized
     result_df = df.copy()
+    if "store_id" not in result_df.columns:
+        result_df["store_id"] = "MY-KL-001"
     original_index = result_df.index
     result_df.sort_values(by="days_to_expiry", ascending=True, inplace=True)
 

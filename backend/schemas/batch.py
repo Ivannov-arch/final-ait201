@@ -44,5 +44,6 @@ class Batch(BaseModel):
 class BatchResponse(BaseModel):
     status: str
     is_mock_data: bool
+    source: Optional[str] = None
     total_batches: int
     batches: List[Batch]

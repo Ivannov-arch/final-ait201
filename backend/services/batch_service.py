@@ -1,6 +1,11 @@
 import json
+import re
 import pandas as pd
+import requests
+from datetime import datetime, timezone
 from pathlib import Path
+
+from backend.config import get_supabase_url, get_supabase_key
 
 ROOT = Path(__file__).resolve().parents[2]
 INVENTORY_MASTER_PATH = ROOT / "data" / "processed" / "inventory_master.csv"
@@ -9,6 +14,99 @@ INVENTORY_MASTER_JSON = ROOT / "data" / "processed" / "inventory_master.json"
 
 RISK_TIER_MAP = {"HIGH": "high", "MODERATE": "med", "LOW": "low"}
 RISK_LABEL_MAP = {"HIGH": "High Risk", "MODERATE": "Moderate Risk", "LOW": "Low Risk"}
+
+
+def _supabase_headers() -> tuple[str, dict[str, str]] | tuple[None, None]:
+    url = get_supabase_url()
+    key = get_supabase_key()
+    if not (url and key):
+        return None, None
+    return url, {
+        "apikey": key,
+        "Authorization": f"Bearer {key}",
+        "Content-Type": "application/json",
+    }
+
+
+def _row_to_supabase(row: dict) -> dict:
+    """Convert an internal batch dict into the Supabase `batches` table schema."""
+    dte = int(row.get("days_to_expiry") or 5)
+    qty = float(row.get("quantity") or 0.0)
+    price = float(row.get("unit_price_myr") or 5.0)
+    if dte < 0:
+        risk_label, route, discount_frac, channel = "HIGH", "Disposal", 0.0, "waste_compost"
+    elif dte <= 1:
+        risk_label, route, discount_frac, channel = "HIGH", "Donation", 1.0, "closed_ngo"
+    elif dte <= 3:
+        risk_label, route, discount_frac, channel = "MODERATE", "Dynamic Markdown", (0.25 if dte == 2 else 0.15), "retail"
+    else:
+        risk_label, route, discount_frac, channel = "LOW", "Normal Sale", 0.0, "retail"
+
+    discount_pct = round(discount_frac * 100.0, 2)
+    discounted_price = round(price * (1.0 - discount_frac), 2) if discount_frac > 0 else round(price, 2)
+    expected_value = 0.0 if route in ("Donation", "Disposal") else round(qty * discounted_price, 2)
+    lot_id = str(row.get("lot_id") or row.get("batch_id") or "LOT-1000")
+    digits = re.sub(r"\D", "", lot_id) or "1000"
+
+    return {
+        "batch_id": lot_id,
+        "product_id": row.get("product_id") or f"PRD-{digits}",
+        "product_name": row.get("product_name") or "Fresh Produce",
+        "category": row.get("category") or "Produce",
+        "canonical_category": row.get("canonical_category") or row.get("category") or "Produce",
+        "quantity": qty,
+        "uom": row.get("uom") or "units",
+        "expiry_date": str(row.get("expiry_date") or datetime.now(timezone.utc).date().isoformat())[:10],
+        "date_received": str(row.get("date_received") or datetime.now(timezone.utc).date().isoformat())[:10],
+        "shelf_life_days": int(row.get("shelf_life_days") or max(1, dte + 7)),
+        "days_to_expiry": dte,
+        "turnover_ratio": float(row.get("turnover_ratio") or 1.5),
+        "stock_pressure": float(row.get("stock_pressure") or 1.0),
+        "reorder_level": int(row.get("reorder_level") or 15),
+        "unit_price_myr": price,
+        "store_id": row.get("store_id") or "MY-KL-001",
+        "risk_label": row.get("risk_label") or risk_label,
+        "recommended_route": row.get("recommended_route") or route,
+        "discount_percent": discount_pct,
+        "discounted_price_myr": discounted_price,
+        "expected_value_myr": expected_value,
+        "channel": row.get("channel") or channel,
+        "moral_hazard_flag": bool(row.get("moral_hazard_flag", False)),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+
+
+def _sync_batch_to_supabase(action: str, payload) -> None:
+    """Best-effort write sync to Supabase `batches` (non-blocking on offline dev)."""
+    url, headers = _supabase_headers()
+    if not (url and headers):
+        return
+    try:
+        if action == "UPSERT":
+            requests.post(
+                f"{url}/rest/v1/batches",
+                headers={**headers, "Prefer": "resolution=merge-duplicates"},
+                json=[payload],
+                timeout=3,
+            )
+        elif action == "PATCH":
+            batch_id = payload.pop("batch_id", None)
+            if not batch_id:
+                return
+            requests.patch(
+                f"{url}/rest/v1/batches?batch_id=eq.{batch_id}",
+                headers=headers,
+                json=payload,
+                timeout=3,
+            )
+        elif action == "DELETE":
+            requests.delete(
+                f"{url}/rest/v1/batches?batch_id=eq.{payload}",
+                headers=headers,
+                timeout=3,
+            )
+    except Exception as exc:
+        print(f"[Supabase Sync] batches notice: {exc}")
 
 
 def _ml_risk(record: dict) -> dict | None:
@@ -223,7 +321,24 @@ def _format_batch_record(record: dict) -> dict:
 
 
 def get_batch_by_id(batch_id: str) -> dict | None:
-    """Retrieve a single batch record by lot_id."""
+    """Retrieve a single batch record by lot_id / batch_id (Supabase first, local fallback)."""
+    url, headers = _supabase_headers()
+    if url and headers:
+        try:
+            resp = requests.get(
+                f"{url}/rest/v1/batches?select=*&batch_id=eq.{batch_id}&limit=1",
+                headers=headers,
+                timeout=3,
+            )
+            if resp.ok:
+                rows = resp.json()
+                if isinstance(rows, list) and rows:
+                    row = dict(rows[0])
+                    row["lot_id"] = row.get("batch_id")
+                    return _format_batch_record(row)
+        except Exception:
+            pass
+
     if INVENTORY_MASTER_JSON.exists():
         try:
             with open(INVENTORY_MASTER_JSON, "r", encoding="utf-8") as f:
@@ -247,6 +362,33 @@ def get_batch_by_id(batch_id: str) -> dict | None:
 
 
 def get_batches():
+    # Prefer live Supabase `batches` table when configured, falling back to local JSON/CSV
+    url, headers = _supabase_headers()
+    if url and headers:
+        try:
+            resp = requests.get(
+                f"{url}/rest/v1/batches?select=*&quantity=gt.0&order=days_to_expiry.asc&limit=200",
+                headers=headers,
+                timeout=4,
+            )
+            if resp.ok:
+                rows = resp.json()
+                if isinstance(rows, list) and rows:
+                    formatted = []
+                    for row in rows:
+                        r = dict(row)
+                        r["lot_id"] = r.get("batch_id")
+                        formatted.append(_format_batch_record(r))
+                    return {
+                        "status": "success",
+                        "is_mock_data": False,
+                        "source": "supabase_cloud",
+                        "total_batches": len(formatted),
+                        "batches": formatted,
+                    }
+        except Exception:
+            pass
+
     # Prefer reading json if available, with csv fallback
     if INVENTORY_MASTER_JSON.exists():
         try:
@@ -256,6 +398,7 @@ def get_batches():
             return {
                 "status": "success",
                 "is_mock_data": False,
+                "source": "local_master_fallback",
                 "total_batches": len(batches),
                 "batches": batches
             }
@@ -276,6 +419,7 @@ def get_batches():
     return {
         "status": "success",
         "is_mock_data": False,
+        "source": "local_master_fallback",
         "total_batches": len(batches),
         "batches": batches
     }
@@ -394,6 +538,8 @@ def save_batch_to_csv(batch_data: dict):
     except Exception:
         pass
 
+    _sync_batch_to_supabase("UPSERT", _row_to_supabase(new_row))
+
     return {
         "status": "success",
         "message": f"Batch {lot_id} successfully persisted to master inventory",
@@ -447,18 +593,40 @@ def update_batch(batch_id: str, updates: dict) -> dict | None:
         records.pop(idx)
         with open(INVENTORY_MASTER_JSON, "w", encoding="utf-8") as f:
             json.dump(records, f, indent=2)
+        _sync_batch_to_supabase("DELETE", batch_id)
         return {"status": "deleted", "lot_id": batch_id}
 
     with open(INVENTORY_MASTER_JSON, "w", encoding="utf-8") as f:
         json.dump(records, f, indent=2)
 
+    sb_updates = {
+        "batch_id": batch_id,
+        "quantity": float(target.get("quantity") or 0.0),
+        "updated_at": datetime.now(timezone.utc).isoformat(),
+    }
+    if "unit_price_myr" in target:
+        sb_updates["unit_price_myr"] = float(target["unit_price_myr"])
+    if "expiry_date" in target:
+        sb_updates["expiry_date"] = str(target["expiry_date"])[:10]
+    if "days_to_expiry" in target:
+        sb_updates["days_to_expiry"] = int(target["days_to_expiry"])
+    if "reorder_level" in target:
+        sb_updates["reorder_level"] = int(target["reorder_level"])
+    if "product_name" in target:
+        sb_updates["product_name"] = target["product_name"]
+    if "category" in target:
+        sb_updates["category"] = target["category"]
+        sb_updates["canonical_category"] = target["category"]
+    _sync_batch_to_supabase("PATCH", sb_updates)
+
     return {"status": "updated", "lot_id": batch_id, "batch": _format_batch_record(target)}
 
 
 def delete_batch(batch_id: str) -> dict | None:
-    """Deletes a batch by ID from inventory_master.json."""
+    """Deletes a batch by ID from inventory_master.json and Supabase."""
+    _sync_batch_to_supabase("DELETE", batch_id)
     if not INVENTORY_MASTER_JSON.exists():
-        return None
+        return {"status": "deleted", "lot_id": batch_id}
     try:
         with open(INVENTORY_MASTER_JSON, "r", encoding="utf-8") as f:
             records = json.load(f)

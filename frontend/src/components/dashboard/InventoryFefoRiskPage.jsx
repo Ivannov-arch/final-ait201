@@ -572,7 +572,8 @@ export default function InventoryFefoRiskPage({
     if (actionType === 'normal') {
       text = `Batch ${batch.id} (${batch.product}) retained for Normal Sale`
     } else if (actionType === 'markdown') {
-      const disc = ruleEngineResult?.discount_percent ? `${ruleEngineResult.discount_percent}% ` : ''
+      const mdPct = ruleEngineResult?.markdown_preview?.discount_percent ?? ruleEngineResult?.discount_percent
+      const disc = mdPct ? `${mdPct}% ` : ''
       text = `${disc}Dynamic Markdown applied to Batch ${batch.id}. POS sync active.`
     } else if (actionType === 'donate') {
       text = `Donation shipment arranged for Batch ${batch.id} to Food Bank.`
@@ -1753,9 +1754,9 @@ export default function InventoryFefoRiskPage({
                           </svg>
                         </div>
                         <span className="fg-inv-featured-label">Dynamic Markdown</span>
-                        {!ruleEngineLoading && ruleEngineResult && ruleEngineResult.discount_percent > 0 && (
+                        {!ruleEngineLoading && ruleEngineResult && (ruleEngineResult.markdown_preview?.discount_percent ?? ruleEngineResult.discount_percent) > 0 && (
                           <span className="fg-inv-featured-discount-pill">
-                            {ruleEngineResult.discount_percent}% off
+                            {ruleEngineResult.markdown_preview?.discount_percent ?? ruleEngineResult.discount_percent}% off
                           </span>
                         )}
                         <span className="fg-inv-compact-rec-tag fg-inv-compact-rec-tag--warn" style={{ marginLeft: '4px' }}>
@@ -1769,11 +1770,11 @@ export default function InventoryFefoRiskPage({
                       {!ruleEngineLoading && ruleEngineResult ? (
                         <div className="fg-inv-featured-engine">
                           <span className="fg-inv-featured-price">
-                            RM {ruleEngineResult.discounted_price_myr}
+                            RM {ruleEngineResult.markdown_preview?.discounted_price_myr ?? ruleEngineResult.discounted_price_myr}
                             <span className="fg-inv-featured-price-label">/ unit after discount</span>
                           </span>
                           <span className="fg-inv-featured-value">
-                            Est. recovery: RM {ruleEngineResult.expected_value_myr}
+                            Est. recovery: RM {ruleEngineResult.markdown_preview?.expected_value_myr ?? ruleEngineResult.expected_value_myr}
                           </span>
                           <span className="fg-inv-featured-reason">{ruleEngineResult.reason}</span>
                           {ruleEngineResult.moral_hazard_flag && (
@@ -1877,15 +1878,15 @@ export default function InventoryFefoRiskPage({
                         </svg>
                       </div>
                       <span className="fg-inv-compact-title">Dynamic Markdown</span>
-                      {ruleEngineResult?.discount_percent > 0 && (
+                      {(ruleEngineResult?.markdown_preview?.discount_percent ?? ruleEngineResult?.discount_percent) > 0 && (
                         <span className="fg-inv-featured-discount-pill" style={{ fontSize: '0.68rem', padding: '1px 7px' }}>
-                          {ruleEngineResult.discount_percent}% off
+                          {ruleEngineResult.markdown_preview?.discount_percent ?? ruleEngineResult.discount_percent}% off
                         </span>
                       )}
                     </div>
                     <p className="fg-inv-compact-desc">
-                      {ruleEngineResult?.discounted_price_myr
-                        ? `Discounted to RM ${ruleEngineResult.discounted_price_myr}/unit to accelerate sales.`
+                      {(ruleEngineResult?.markdown_preview?.discounted_price_myr ?? ruleEngineResult?.discounted_price_myr)
+                        ? `Discounted to RM ${ruleEngineResult.markdown_preview?.discounted_price_myr ?? ruleEngineResult.discounted_price_myr}/unit to accelerate sales.`
                         : 'Accelerate sell-through with a tiered discount.'}
                     </p>
                     <button

@@ -72,6 +72,38 @@
 
 ---
 
+### 6. FastAPI Services & Receivers Disconnected from Supabase (`P4-API-03`)
+- **Symptom:**
+  - `backend/services/batch_service.py` and `backend/services/dashboard_service.py` read/wrote only local `inventory_master.json`/`.csv` and never queried `v_dashboard_summary`.
+  - `frontend/src/components/dashboard/DispatchPage.jsx` used a hardcoded 4-receiver array (`DEFAULT_RECEIVERS`).
+  - During live `uvicorn` testing of `GET /api/batches`, 200 Supabase rows were returned (`total_batches: 200`), but `"source": "supabase_cloud"` was stripped from the JSON response.
+- **Root Cause:** `BatchResponse` in `backend/schemas/batch.py` lacked a `source` field (`Optional[str] = None`), causing Pydantic response serialization to drop it.
+- **Fix:**
+  - Wired `dashboard_service.py` to query `v_dashboard_summary` (and `DashboardSummary` schema updated with optional KPI fields).
+  - Wired `batch_service.py` CRUD operations to Supabase `batches` (with local fallback) and added `source: Optional[str] = None` to `BatchResponse` (`backend/schemas/batch.py`).
+  - Added `GET /api/receivers` in `backend/routers/dispatch.py` and `frontend/vite.config.js`, and wired `DispatchPage.jsx` + OSRM receiver matching to live Supabase `receivers`.
+
+---
+
+### 7. Rule Engine Python vs JS Parity & `markdown_preview` (`P4-RE-02`)
+- **Symptom:** `frontend/vite.config.js` (`/api/recommend`) overwrote `discount_percent` / `expected_value_myr` with a 40% markdown preview even when `recommended_route === 'Donation'`, while `rule_engine.py` returned `0.0` expected value for `Donation` and non-zero `discounted_price_myr` for `Disposal`.
+- **Fix:**
+  - Updated `_make_result()` in `src/engine/rule_engine.py` so `discounted_price_myr = 0.0` for both `Donation` and `Disposal`.
+  - Aligned `backend/routers/recommend.py` and `frontend/vite.config.js` to return truthful top-level `discount_percent` / `expected_value_myr` plus a `markdown_preview` object for the UI.
+  - Updated `DashboardPage.jsx` and `InventoryFefoRiskPage.jsx` to consume `markdown_preview` with fallback.
+
+---
+
+### 8. Positional CSV Merge & Missing `store_id` Guard (`P4-RE-03`)
+- **Symptom:** `src/ingest/upload_batches.py` (`transform_batches`) merged `canonical_batch_table.csv` (990 rows) onto `lots_routed.csv` by positional index (`reset_index(drop=True)`), risking silent data corruption if `lots_routed.csv` had a subset of rows (e.g., 59 rows from `inventory_master.csv`). `evaluate_lot_dataframe()` also failed if `store_id` column was omitted.
+- **Fix:** Replaced positional assignment in `upload_batches.py` with `lots.merge(can, left_on="lot_id", right_on="batch_id", how="left")`, added `"Disposal"` to `validate_batches()` and `evaluate_inventory.py` `_print_report()`, added `store_id` default guard in `rule_engine.py`, and added 3 regression tests (`TestHighPriorityRegressions` in `tests/test_rule_engine.py`).
+- **Verification:** `pytest tests/test_rule_engine.py -v` (**52/52 passed in 0.97s**); `python src/ingest/upload_batches.py --dry-run` (**990 canonical matches**, 2,644 events validated).
+
+---
+
+### 9. Remaining Open Items (Tracked in `docs/PERSON_4_FIXING.md`)
+- **Manual/Outside:** Run `python src/ingest/upload_batches.py` live to refresh `discount_percent` (`15.00 / 25.00 / 100.00`) in Supabase `batches`; run `npm --prefix frontend install` before `npm --prefix frontend run dev`.
+- **Medium / Phase 2:** `P4-DB-03` (enum/status vocabulary alignment), `P4-DB-05` (`database/README.md` & doc project ref sync), `P4-RE-04` (DOSM `item.parquet` market price lookup), `P4-ING-01` (`dispatch_log`/`cluster_results` ingestion & `seed_supabase_batches.js`), `P4-RE-05` (ReFED 10-destination upgrade).
 ### 6. Remaining Open Items (Tracked in `docs/PERSON_4_FIXING.md`)
 - **High:** `P4-API-03` (wire FastAPI `batch_service.py` & `dashboard_service.py` + `receivers` to Supabase), `P4-RE-03` (`upload_batches.py` join on `lot_id == batch_id` instead of positional index). *(Note: `P4-RE-02` `dte < 0` Python/JS parity resolved in Section 7 below.)*
 - **Medium / Phase 2:** `P4-DB-03`, `P4-DB-05`, `P4-RE-04` (DOSM `item.parquet` market price lookup), `P4-ING-01`, `P4-RE-05` (ReFED 10-destination upgrade).

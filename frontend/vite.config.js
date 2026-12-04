@@ -833,6 +833,47 @@ function createApiMiddleware() {
       return
     }
 
+    // ── GET /api/receivers → live receivers from Supabase with local fallback ──
+    if (url === '/api/receivers' && req.method === 'GET') {
+      const FALLBACK_RECEIVERS = [
+        { id: 'REC-01', name: 'Kechara Soup Kitchen', location: 'Jalan Imbi, Bukit Bintang, KL', lat: 3.1448, lng: 101.7139, capacity_kg: 500, available_kg: 320, cold_storage: false, accepted_categories: ['Vegetables', 'Fruits', 'Bakery', 'Prepared Food'] },
+        { id: 'REC-02', name: 'The Lost Food Project (TLFP)', location: 'Seksyen 5, Kota Damansara, PJ', lat: 3.1585, lng: 101.5892, capacity_kg: 800, available_kg: 550, cold_storage: true, accepted_categories: ['All Perishable Categories', 'Dry Goods'] },
+        { id: 'REC-03', name: 'Yayasan Food Bank Malaysia', location: 'Seksyen 15, Shah Alam, Selangor', lat: 3.0645, lng: 101.5302, capacity_kg: 1200, available_kg: 820, cold_storage: true, accepted_categories: ['Produce', 'Dairy', 'Meat', 'Dry Goods', 'Frozen'] },
+        { id: 'REC-04', name: 'Dapur Jalanan Kuala Lumpur', location: 'Panggung Anniversary, KL', lat: 3.1485, lng: 101.6912, capacity_kg: 300, available_kg: 180, cold_storage: false, accepted_categories: ['Bakery', 'Prepared Food', 'Fruits', 'Beverages'] }
+      ]
+      if (SUPABASE_URL && SUPABASE_KEY) {
+        try {
+          const sResp = await fetch(`${SUPABASE_URL}/rest/v1/receivers?select=*&is_active=eq.true&order=receiver_id.asc`, {
+            headers: { apikey: SUPABASE_KEY, Authorization: `Bearer ${SUPABASE_KEY}` }
+          })
+          if (sResp.ok) {
+            const rows = await sResp.json()
+            if (Array.isArray(rows) && rows.length > 0) {
+              const receivers = rows.map(r => {
+                const cap = Number(r.capacity) || 200
+                const occ = Number(r.current_occupancy) || 0
+                return {
+                  id: r.receiver_id,
+                  name: r.name,
+                  location: r.address || '',
+                  lat: Number(r.lat) || 3.1448,
+                  lng: Number(r.lng) || 101.7139,
+                  capacity_kg: cap,
+                  available_kg: Math.max(0, Math.round((cap - occ) * 10) / 10),
+                  cold_storage: Boolean(r.cold_storage),
+                  accepted_categories: Array.isArray(r.accepted_categories) ? r.accepted_categories : ['Produce', 'Bakery']
+                }
+              })
+              sendJson(res, 200, { status: 'success', total: receivers.length, receivers })
+              return
+            }
+          }
+        } catch (_) {}
+      }
+      sendJson(res, 200, { status: 'success', total: FALLBACK_RECEIVERS.length, receivers: FALLBACK_RECEIVERS })
+      return
+    }
+
     // ── GET /api/dispatch-route/:batchId → OSRM real road route ─────────────
     // Person 5 Task 1: proxy ke OSRM public API, tidak perlu FastAPI running
     // Pattern dari: Zero-HungerImpeccable/src/lib/utils/osrmApi.js
@@ -1328,19 +1369,33 @@ function createApiMiddleware() {
         }
 
         // Tiered markdown preview for the UI (shows what markdown gives even if donation is recommended)
-        const markdownTierFraction = dte <= 1 ? (moralHazard ? 0.50 : 0.40) : (MARKDOWN_TIERS[dte] || (discount > 0 ? discount : 0.15))
-        const markdownPrice = parseFloat((price * (1 - markdownTierFraction)).toFixed(2))
-        const markdownValue = parseFloat((markdownPrice * qty).toFixed(2))
+        const markdownTierFraction = dte < 0 ? 0.0 : (dte <= 1 ? (moralHazard ? 0.50 : 0.40) : (MARKDOWN_TIERS[dte] || (discount > 0 ? discount : 0.15)))
+        const markdownPrice = dte < 0 ? 0.0 : parseFloat((price * (1 - markdownTierFraction)).toFixed(2))
+        const markdownValue = dte < 0 ? 0.0 : parseFloat((markdownPrice * qty).toFixed(2))
+
+        // Actual route values (truthful: Donation = 100% / 0 MYR, Disposal = 0% / 0 MYR)
+        const actualPrice = (route === 'Donation' || route === 'Disposal')
+          ? 0.0
+          : parseFloat((price * (1 - discount)).toFixed(2))
+        const actualValue = (route === 'Donation' || route === 'Disposal')
+          ? 0.0
+          : parseFloat((actualPrice * qty).toFixed(2))
 
         sendJson(res, 200, {
           recommended_route:    route,
-          discount_percent:     parseFloat((markdownTierFraction * 100).toFixed(1)),
-          discount_fraction:    markdownTierFraction,
-          discounted_price_myr: markdownPrice,
-          expected_value_myr:   markdownValue,
+          discount_percent:     parseFloat((discount * 100).toFixed(2)),
+          discount_fraction:    parseFloat(discount.toFixed(4)),
+          discounted_price_myr: actualPrice,
+          expected_value_myr:   actualValue,
           channel,
           moral_hazard_flag:    moralHazard,
           reason,
+          markdown_preview: {
+            discount_percent:     parseFloat((markdownTierFraction * 100).toFixed(1)),
+            discount_fraction:    markdownTierFraction,
+            discounted_price_myr: markdownPrice,
+            expected_value_myr:   markdownValue,
+          },
           source: 'rule-engine-v1'
         })
       } catch (e) {

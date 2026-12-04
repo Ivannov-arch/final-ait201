@@ -55,11 +55,25 @@ const DEFAULT_RECEIVERS = [
   }
 ]
 
+// Store Hub coordinates (Kota Damansara Hub: 3.1517° N, 101.5947° E)
+const STORE_COORDS = [3.1517, 101.5947]
+
+function haversineKm(lat1, lng1, lat2, lng2) {
+  const R = 6371
+  const dLat = ((lat2 - lat1) * Math.PI) / 180
+  const dLng = ((lng2 - lng1) * Math.PI) / 180
+  const a =
+    Math.sin(dLat / 2) ** 2 +
+    Math.cos((lat1 * Math.PI) / 180) * Math.cos((lat2 * Math.PI) / 180) * Math.sin(dLng / 2) ** 2
+  return Math.round(R * 2 * Math.atan2(Math.sqrt(a), Math.sqrt(1 - a)) * 10) / 10
+}
+
 // Smart Receiver Matching (BUG-DSP-01 fix: match by accepted category & available capacity)
-function matchReceiverForBatch(batch) {
+function matchReceiverForBatch(batch, receiversList = DEFAULT_RECEIVERS) {
+  const activePool = receiversList.length > 0 ? receiversList : DEFAULT_RECEIVERS
   const cat = (batch.category || '').toLowerCase()
-  const suitable = DEFAULT_RECEIVERS.filter(r => {
-    const accepted = r.accepted.toLowerCase()
+  const suitable = activePool.filter(r => {
+    const accepted = (r.accepted || (Array.isArray(r.accepted_categories) ? r.accepted_categories.join(', ') : '')).toLowerCase()
     if (accepted.includes('all')) return true
     if ((cat.includes('veg') || cat.includes('produce') || cat.includes('fruit')) && (accepted.includes('vegetables') || accepted.includes('fruits') || accepted.includes('produce'))) return true
     if ((cat.includes('bake') || cat.includes('bread')) && accepted.includes('bakery')) return true
@@ -68,9 +82,9 @@ function matchReceiverForBatch(batch) {
     return false
   })
 
-  const pool = suitable.length > 0 ? suitable : DEFAULT_RECEIVERS
+  const pool = suitable.length > 0 ? suitable : activePool
   // Prioritize highest available capacity
-  const chosen = [...pool].sort((a, b) => (b.availableKg || 0) - (a.availableKg || 0))[0] || DEFAULT_RECEIVERS[0]
+  const chosen = [...pool].sort((a, b) => (b.availableKg || 0) - (a.availableKg || 0))[0] || activePool[0]
 
   return {
     receiver: chosen,
@@ -183,7 +197,40 @@ export default function DispatchPage({
 
   const [selectedBatchForRoute, setSelectedBatchForRoute] = useState(null)
   const [liveRouteInfo, setLiveRouteInfo] = useState(null)
+  const [receivers, setReceivers] = useState(DEFAULT_RECEIVERS)
   const [dispatchedBatchIds, setDispatchedBatchIds] = useState(new Set())
+
+  // Load live receivers from /api/receivers (Supabase Cloud with local fallback)
+  useEffect(() => {
+    let active = true
+    fetch('/api/receivers')
+      .then(r => r.json())
+      .then(data => {
+        if (!active || !data || !Array.isArray(data.receivers) || data.receivers.length === 0) return
+        const mapped = data.receivers.map(r => {
+          const lat = Number(r.lat ?? 3.1448)
+          const lng = Number(r.lng ?? 101.7139)
+          const dist = haversineKm(STORE_COORDS[0], STORE_COORDS[1], lat, lng)
+          return {
+            id: r.id || r.receiver_id,
+            name: r.name,
+            location: r.location || r.address || '',
+            coords: [lat, lng],
+            capacityKg: Number(r.capacity_kg ?? r.capacity ?? 200),
+            availableKg: Number(r.available_kg ?? r.capacity_kg ?? r.capacity ?? 150),
+            coldStorage: Boolean(r.cold_storage),
+            accepted: Array.isArray(r.accepted_categories)
+              ? r.accepted_categories.join(', ')
+              : (r.accepted || 'Produce, Bakery'),
+            distanceKm: String(dist),
+            etaMinutes: Math.max(3, Math.round(dist * 1.8 + 4)),
+          }
+        })
+        setReceivers(mapped)
+      })
+      .catch(() => {})
+    return () => { active = false }
+  }, [])
   const [notification, setNotification] = useState(null)
 
   // Bulk selection & safety override state
@@ -248,7 +295,7 @@ export default function DispatchPage({
       }
 
       // Assign nearest suitable food bank via smart category & capacity matching (BUG-DSP-01)
-      const match = matchReceiverForBatch(b)
+      const match = matchReceiverForBatch(b, receivers)
       const assignedReceiver = match.receiver
       const distanceKm = match.distanceKm
       const etaMinutes = match.etaMinutes
@@ -271,7 +318,7 @@ export default function DispatchPage({
         vehicleSpec: computeVehicleSpec(b),
       }
     })
-  }, [externalBatches, dispatchedBatchIds])
+  }, [externalBatches, dispatchedBatchIds, receivers])
 
   // Reset page when filter or search changes
   const handleTabChange = (tab) => {
@@ -352,11 +399,11 @@ export default function DispatchPage({
     .filter(b => b.wasteScore >= 80 && !b.isDispatched && !pendingBatchIds.has(b.id) && b.appliedAction !== 'donate' && b.appliedAction !== 'dispose' && isEligibleForFoodBank(b))
     .reduce((acc, curr) => acc + (curr.weightKg || 0), 0)
 
-  // Dynamic Total Partner NGO Intake Capacity from DEFAULT_RECEIVERS
+  // Dynamic Total Partner NGO Intake Capacity from live/fallback receivers
   const totalReceiverCapacityKg = useMemo(() => {
-    return DEFAULT_RECEIVERS.reduce((acc, r) => acc + (r.availableKg || 0), 0)
-  }, [])
-  const totalPartnerHubs = DEFAULT_RECEIVERS.length
+    return receivers.reduce((acc, r) => acc + (r.availableKg || 0), 0)
+  }, [receivers])
+  const totalPartnerHubs = receivers.length
 
   // Redirected / Dispatched Surplus Metrics
   const dispatchedLots = enrichedBatches.filter(b => dispatchedBatchIds.has(b.id) || pendingBatchIds.has(b.id) || b.appliedAction === 'donate')
