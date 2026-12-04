@@ -1,159 +1,103 @@
 -- =============================================================================
 -- Dynamic Food Clearing House Simulator (AIT-201)
--- Seed Data: receivers — Food Banks & Partner NGOs, Lembah Klang
--- Person 4 — Goal 9 (supports Person 5 OSRM dispatch engine)
+-- Seed Data: receivers — Food Banks & Partner NGOs, Lembah Klang (REC-01..REC-20)
+-- Person 4 — Goal 9 (aligned with data/processed/receivers_list.csv & Person 5)
 -- =============================================================================
--- Realistic food bank / NGO directory for Kuala Lumpur & Selangor.
--- Lat/lng coordinates are real and usable with OSRM routing.
--- Capacity values are illustrative (kg per day).
---
--- Usage: Run AFTER schema.sql in Supabase SQL Editor.
+-- Usage: Run AFTER schema.sql (or migrate_person4_critical.sql) in Supabase SQL Editor.
 -- =============================================================================
 
 INSERT INTO public.receivers
     (receiver_id, name, type, address, lat, lng,
-     capacity, accepted_categories, is_active)
+     capacity, cold_storage, accepted_categories, contact, is_active)
 VALUES
+('REC-01', 'Kechara Soup Kitchen', 'soup_kitchen',
+ 'Jalan Imbi, Bukit Bintang, Kuala Lumpur', 3.1448, 101.7139,
+ 500.0, FALSE, ARRAY['Vegetables','Fruits','Bakery','Prepared Food'], '+60 3-2142 1668', TRUE),
 
--- Kuala Lumpur
-('RCV-001',
- 'Kechara Soup Kitchen',
- 'soup_kitchen',
- 'Jalan Pudu, 55100 Kuala Lumpur',
- 3.1431, 101.7108,
- 300.0,
- ARRAY['Produce','Bakery','Pantry','Dairy','Meat'],
- TRUE),
+('REC-02', 'The Lost Food Project (TLFP)', 'food_bank',
+ 'No. 10 Jalan PJU 5/9, Kota Damansara, Petaling Jaya', 3.1585, 101.5892,
+ 800.0, TRUE, ARRAY['All Perishable Categories','Dry Goods'], '+60 11-2362 2062', TRUE),
 
-('RCV-002',
- 'The Lost Food Project',
- 'food_bank',
- 'PJ Trade Centre, Petaling Jaya, Selangor',
- 3.1047, 101.6356,
- 500.0,
- ARRAY['Produce','Bakery','Pantry','Dairy'],
- TRUE),
+('REC-03', 'Yayasan Food Bank Malaysia', 'food_bank',
+ 'Seksyen 15, Shah Alam, Selangor', 3.0645, 101.5302,
+ 1200.0, TRUE, ARRAY['Produce','Dairy','Meat','Dry Goods','Frozen'], '+60 3-5523 2500', TRUE),
 
-('RCV-003',
- 'Food Aid Foundation',
- 'food_bank',
- 'Jalan Wan Kadir, Taman Tun Dr Ismail, 60000 KL',
- 3.1538, 101.6303,
- 400.0,
- ARRAY['Produce','Pantry','Dairy','Bakery','Meat'],
- TRUE),
+('REC-04', 'Dapur Jalanan Kuala Lumpur', 'soup_kitchen',
+ 'Panggung Anniversary, Jalan Raja, KL', 3.1485, 101.6912,
+ 300.0, FALSE, ARRAY['Bakery','Prepared Food','Fruits','Beverages'], '+60 12-205 2027', TRUE),
 
-('RCV-004',
- 'Pertubuhan Kebajikan Al-Hidayah',
- 'shelter',
- 'Chow Kit, 50350 Kuala Lumpur',
- 3.1649, 101.6983,
- 150.0,
- ARRAY['Produce','Bakery','Pantry'],
- TRUE),
+('REC-05', 'Pertubuhan Kebajikan Islam Malaysia (PERKIM)', 'ngo',
+ 'Jalan Ipoh, Kuala Lumpur', 3.1803, 101.6878,
+ 600.0, FALSE, ARRAY['Dry Goods','Grains','Canned Food','Beverages'], '+60 3-4042 2515', TRUE),
 
-('RCV-005',
- 'MERCY Malaysia Food Bank',
- 'food_bank',
- 'Jalan Ampang, 50450 Kuala Lumpur',
- 3.1545, 101.7212,
- 350.0,
- ARRAY['Produce','Dairy','Pantry','Bakery'],
- TRUE),
+('REC-06', 'MERCY Malaysia Food Aid Unit', 'food_bank',
+ 'Jalan Dutamas Raya, Kuala Lumpur', 3.1724, 101.6610,
+ 900.0, TRUE, ARRAY['All Perishable','Medical Nutrition','Infant Formula'], '+60 3-6207 2186', TRUE),
 
--- Petaling Jaya / Subang
-('RCV-006',
- 'Rumah Prihatin PJ',
- 'shelter',
- 'Jalan 14/1, 46100 Petaling Jaya, Selangor',
- 3.1070, 101.6410,
- 120.0,
- ARRAY['Produce','Bakery','Pantry'],
- TRUE),
+('REC-07', 'Pusat Zakat Selangor (ZIS Food Bank)', 'ngo',
+ 'Jalan Haji Sirat, Shah Alam, Selangor', 3.0738, 101.5183,
+ 750.0, FALSE, ARRAY['Rice','Flour','Oil','Canned Goods','Dried Goods'], '+60 3-5524 3484', TRUE),
 
-('RCV-007',
- 'Dapur Jalanan KL',
- 'soup_kitchen',
- 'Dataran Merdeka vicinity, 50000 KL',
- 3.1468, 101.6939,
- 200.0,
- ARRAY['Produce','Bakery','Pantry','Dairy'],
- TRUE),
+('REC-08', 'Chow Kit Community Kitchen', 'soup_kitchen',
+ 'Jalan Raja Laut, Chow Kit, Kuala Lumpur', 3.1686, 101.6977,
+ 400.0, FALSE, ARRAY['Cooked Food','Vegetables','Fruits','Bread'], '+60 3-2694 2550', TRUE),
 
-('RCV-008',
- 'Subang Jaya Community Pantry',
- 'food_bank',
- 'SS15, 47500 Subang Jaya, Selangor',
- 3.0774, 101.5906,
- 250.0,
- ARRAY['Produce','Pantry','Dairy','Bakery'],
- TRUE),
+('REC-09', 'Komuniti Kitchen Malaysia (KKM)', 'soup_kitchen',
+ 'Jalan Duta, Kuala Lumpur', 3.1731, 101.6648,
+ 350.0, FALSE, ARRAY['Perishable Produce','Bakery','Dairy'], '+60 12-688 1133', TRUE),
 
--- Ampang / Cheras
-('RCV-009',
- 'Rumah Hope',
- 'shelter',
- 'Jalan Ampang, 68000 Ampang, Selangor',
- 3.1584, 101.7497,
- 100.0,
- ARRAY['Produce','Pantry','Bakery'],
- TRUE),
+('REC-10', 'MyCare Humanitarian Food Bank', 'food_bank',
+ 'Kompleks Antarabangsa, Jalan Sultan Ismail, KL', 3.1570, 101.7015,
+ 500.0, TRUE, ARRAY['Nutritional Food','Frozen','Canned','Dry Goods'], '+60 3-4257 7303', TRUE),
 
-('RCV-010',
- 'Cheras Community Food Bank',
- 'food_bank',
- 'Jalan Cheras, 56000 Cheras, Kuala Lumpur',
- 3.0944, 101.7391,
- 280.0,
- ARRAY['Produce','Dairy','Pantry','Bakery','Meat'],
- TRUE),
+('REC-11', 'IKRAM Food Relief (Lembah Klang)', 'ngo',
+ 'Jalan Semarak, Kuala Lumpur', 3.1738, 101.7127,
+ 450.0, FALSE, ARRAY['Rice','Flour','Sugar','Canned Goods','Cooking Oil'], '+60 3-4257 0066', TRUE),
 
--- Shah Alam / Klang
-('RCV-011',
- 'Shah Alam Food Bank',
- 'food_bank',
- 'Seksyen 7, 40150 Shah Alam, Selangor',
- 3.0724, 101.5195,
- 320.0,
- ARRAY['Produce','Pantry','Dairy','Bakery'],
- TRUE),
+('REC-12', 'Pusat Pengurusan Zakat MAIWP', 'ngo',
+ 'Jalan Parlimen, Kuala Lumpur', 3.1534, 101.6919,
+ 700.0, FALSE, ARRAY['Dry Goods','Staples','Canned Food'], '+60 3-2274 1177', TRUE),
 
-('RCV-012',
- 'Klang Charity Kitchen',
- 'soup_kitchen',
- 'Klang Town, 41000 Klang, Selangor',
- 3.0449, 101.4453,
- 180.0,
- ARRAY['Produce','Bakery','Pantry'],
- TRUE),
+('REC-13', 'Yayasan Sulam (Subang Jaya)', 'food_bank',
+ 'Jalan SS15/4, Subang Jaya, Selangor', 3.0744, 101.5869,
+ 550.0, TRUE, ARRAY['Perishable Produce','Dairy','Meat','Frozen'], '+60 3-5634 1177', TRUE),
 
-('RCV-013',
- 'Pusat Zakat Selangor — Agihan Makanan',
- 'ngo',
- 'Jalan Pudu Lama, 50200 Kuala Lumpur',
- 3.1414, 101.7005,
- 500.0,
- ARRAY['Produce','Pantry','Dairy','Bakery','Meat'],
- TRUE),
+('REC-14', 'Food Aid Foundation (FAF) KL', 'food_bank',
+ 'Jalan Klang Lama, Kuala Lumpur', 3.1041, 101.6688,
+ 650.0, TRUE, ARRAY['All Categories','Surplus Retail Food'], '+60 3-7784 2362', TRUE),
 
--- Kepong / Rawang
-('RCV-014',
- 'Kepong Community Fridge',
- 'food_bank',
- 'Jalan Kepong, 52100 Kuala Lumpur',
- 3.2029, 101.6396,
- 150.0,
- ARRAY['Produce','Dairy','Bakery'],
- TRUE),
+('REC-15', 'DBKL Community Food Programme', 'soup_kitchen',
+ 'Dataran Merdeka, Kuala Lumpur', 3.1478, 101.6929,
+ 200.0, FALSE, ARRAY['Cooked Food','Fruits','Vegetables','Bread'], '+60 3-2617 9000', TRUE),
 
-('RCV-015',
- 'Yayasan Sejahtera Food Programme',
- 'ngo',
- 'Bangsar, 59100 Kuala Lumpur',
- 3.1245, 101.6712,
- 400.0,
- ARRAY['Produce','Pantry','Dairy','Bakery','Meat'],
- TRUE)
+('REC-16', 'Baitul Ehsan Food Bank (Ampang)', 'food_bank',
+ 'Jalan Ampang, Ampang, Selangor', 3.1680, 101.7549,
+ 480.0, FALSE, ARRAY['Dry Goods','Canned','Beverages','Fruits'], '+60 3-4292 3340', TRUE),
 
-ON CONFLICT (receiver_id) DO NOTHING;
+('REC-17', 'SuriaHamba Welfare Society', 'shelter',
+ 'Jalan Puchong, Puchong, Selangor', 3.0334, 101.6248,
+ 370.0, FALSE, ARRAY['Bakery','Vegetables','Fruits','Dairy'], '+60 3-8060 7799', TRUE),
 
+('REC-18', 'Yayasan Sejahtera (Klang)', 'food_bank',
+ 'Jalan Meru, Klang, Selangor', 3.0444, 101.4457,
+ 900.0, TRUE, ARRAY['All Perishable','Dry Goods','Frozen'], '+60 3-3372 9988', TRUE),
+
+('REC-19', 'Global Peace Mission (GPM) Food Aid', 'ngo',
+ 'Jalan Gombak, Kuala Lumpur', 3.2085, 101.7169,
+ 600.0, FALSE, ARRAY['Staples','Dry Goods','Canned','Beverages'], '+60 3-6185 1800', TRUE),
+
+('REC-20', 'Hunger FREE Malaysia (HFM) Hub', 'food_bank',
+ 'Jalan Dewan Bahasa, Kuala Lumpur', 3.1332, 101.7023,
+ 520.0, TRUE, ARRAY['All Perishable','Surplus Bakery','Dairy','Fruits'], '+60 11-2131 7898', TRUE)
+
+ON CONFLICT (receiver_id) DO UPDATE SET
+    name = EXCLUDED.name,
+    type = EXCLUDED.type,
+    address = EXCLUDED.address,
+    lat = EXCLUDED.lat,
+    lng = EXCLUDED.lng,
+    capacity = EXCLUDED.capacity,
+    cold_storage = EXCLUDED.cold_storage,
+    accepted_categories = EXCLUDED.accepted_categories,
+    contact = EXCLUDED.contact,
+    is_active = EXCLUDED.is_active;

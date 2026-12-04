@@ -5,16 +5,16 @@ Handles POS transaction persistence in transactions.json and optional sync
 to Supabase simulation_events.
 """
 
-import os
 import json
+from datetime import datetime, timezone
 from pathlib import Path
 from typing import Dict, Any, List
 from fastapi import APIRouter, Body, HTTPException
 
+from backend.config import get_supabase_url, get_supabase_key
+
 ROOT = Path(__file__).resolve().parents[2]
 TXNS_JSON = ROOT / "data" / "processed" / "transactions.json"
-SUPABASE_URL = os.getenv("SUPABASE_URL", os.getenv("VITE_SUPABASE_URL", ""))
-SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY", os.getenv("SUPABASE_KEY", os.getenv("VITE_SUPABASE_ANON_KEY", "")))
 
 router = APIRouter(
     prefix="/api/transactions",
@@ -40,13 +40,15 @@ def _write_txns(records: List[Dict[str, Any]]) -> None:
 
 
 def _sync_to_supabase(txn: Dict[str, Any]) -> None:
-    if not (SUPABASE_URL and SUPABASE_KEY and txn.get("batchId") and txn.get("batchId") != "UNKNOWN"):
+    supabase_url = get_supabase_url()
+    supabase_key = get_supabase_key()
+    if not (supabase_url and supabase_key and txn.get("batchId") and txn.get("batchId") != "UNKNOWN"):
         return
     try:
         import requests
         headers = {
-            "apikey": SUPABASE_KEY,
-            "Authorization": f"Bearer {SUPABASE_KEY}",
+            "apikey": supabase_key,
+            "Authorization": f"Bearer {supabase_key}",
             "Content-Type": "application/json",
             "Prefer": "resolution=merge-duplicates"
         }
@@ -55,6 +57,7 @@ def _sync_to_supabase(txn: Dict[str, Any]) -> None:
             "batch_id": txn.get("batchId"),
             "store_id": "MY-KL-001",
             "event_type": "markdown",
+            "timestamp": datetime.now(timezone.utc).isoformat(),
             "quantity": float(txn.get("qty", 1) or 1),
             "metadata": {
                 "action": "pos_sale",
@@ -68,7 +71,7 @@ def _sync_to_supabase(txn: Dict[str, Any]) -> None:
             }
         }
         requests.post(
-            f"{SUPABASE_URL}/rest/v1/simulation_events",
+            f"{supabase_url}/rest/v1/simulation_events",
             headers=headers,
             json=[event],
             timeout=3

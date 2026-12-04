@@ -54,7 +54,7 @@ CREATE TABLE IF NOT EXISTS public.batches (
     -- Rule Engine Output (Person 4 — rule_engine.py)
     recommended_route       VARCHAR(32)     DEFAULT 'Normal Sale',
                                             -- 'Normal Sale', 'Dynamic Markdown', 'Donation'
-    discount_percent        NUMERIC(5, 4)   DEFAULT 0.0000,
+    discount_percent        NUMERIC(5, 2)   DEFAULT 0.00,
     discounted_price_myr    NUMERIC(8, 2),
     expected_value_myr      NUMERIC(12, 2),
     channel                 VARCHAR(32)     DEFAULT 'retail', -- 'retail' | 'closed_ngo'
@@ -96,7 +96,7 @@ CREATE TABLE IF NOT EXISTS public.simulation_events (
     store_id    VARCHAR(32)     NOT NULL,
     event_type  VARCHAR(32)     NOT NULL,
                 -- 'received' | 'active_fefo' | 'markdown' | 'dispatched' | 'wasted'
-    timestamp   TIMESTAMPTZ     NOT NULL,
+    timestamp   TIMESTAMPTZ     NOT NULL DEFAULT NOW(),
     quantity    NUMERIC(10, 2)  NOT NULL CHECK (quantity >= 0),
     metadata    JSONB           DEFAULT '{}'::jsonb
 );
@@ -123,10 +123,12 @@ CREATE TABLE IF NOT EXISTS public.receivers (
     lat                 NUMERIC(10, 7)  NOT NULL,
     lng                 NUMERIC(10, 7)  NOT NULL,
 
-    -- Capacity Management
+    -- Capacity Management & Logistics
     capacity            NUMERIC(10, 2)  NOT NULL CHECK (capacity >= 0),
     current_occupancy   NUMERIC(10, 2)  DEFAULT 0.00,
     acceptance_rate     NUMERIC(5, 2)   DEFAULT 1.00 CHECK (acceptance_rate BETWEEN 0 AND 1),
+    cold_storage        BOOLEAN         DEFAULT FALSE,
+    contact             VARCHAR(64),
 
     -- Food Category Filtering
     accepted_categories TEXT[]          DEFAULT ARRAY['Produce', 'Bakery', 'Pantry', 'Dairy'],

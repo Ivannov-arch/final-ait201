@@ -25,7 +25,7 @@ def recommend_action(payload: Dict[str, Any] = Body(...)):
     qty = float(payload.get("quantity", payload.get("stockQty", 25.0)))
     unit_price = float(payload.get("unit_price_myr", payload.get("unitPrice", 10.0)))
     demand = float(payload.get("demand_forecast_3d", payload.get("forecast_demand", 15.0)))
-    total_surplus = float(payload.get("total_surplus_volume", 100.0))
+    total_surplus = float(payload.get("total_surplus_volume", 0.0))
     donated_so_far = float(payload.get("cumulative_donated_volume", 0.0))
     risk_label = payload.get("risk_label") or payload.get("riskType") or payload.get("risk")
 
@@ -43,6 +43,7 @@ def recommend_action(payload: Dict[str, Any] = Body(...)):
         "status": "success",
         "recommended_route": decision.get("recommended_route"),
         "discount_percent": decision.get("discount_percent"),
+        "discount_fraction": decision.get("discount_fraction"),
         "discounted_price_myr": decision.get("discounted_price_myr"),
         "channel": decision.get("channel"),
         "moral_hazard_flag": decision.get("moral_hazard_flag", False),

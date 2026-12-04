@@ -15,7 +15,7 @@ moral-hazard triggers across each store.
 Output Columns Added to lots_routed.csv
 ----------------------------------------
   recommended_route     : str   — "Normal Sale" | "Dynamic Markdown" | "Donation"
-  discount_percent      : float — 0.0–1.0
+  discount_percent      : float — 0.0–100.0
   discounted_price_myr  : float — effective per-unit price
   expected_value_myr    : float — total revenue realisation for the lot
   channel               : str   — "retail" | "closed_ngo"

@@ -10,6 +10,7 @@ import requests
 from fastapi import APIRouter, HTTPException, Query, Body
 from typing import Optional
 
+from backend.config import get_supabase_url, get_supabase_key
 from backend.services.batch_service import get_batch_by_id
 from src.ml.dispatch_estimator import estimate_dispatch_cargo
 
@@ -170,11 +171,11 @@ def get_dispatch_route(batch_id: str, weather: Optional[str] = "Sunny"):
 @router.post("/api/dispatch")
 def log_dispatch(payload: dict = Body(...)):
     """Logs a dispatch handover event and syncs to Supabase if configured."""
-    import os
     import time
-    from datetime import datetime
+    from datetime import datetime, timezone
 
     dispatch_id = payload.get("dispatch_id") or f"DSP-{hex(int(time.time()*1000))[2:].upper()}"
+    now_iso = datetime.now(timezone.utc).isoformat()
     record = {
         "dispatch_id": dispatch_id,
         "batch_id": payload.get("batch_id"),
@@ -183,11 +184,11 @@ def log_dispatch(payload: dict = Body(...)):
         "distance_km": float(payload.get("distance_km") or 5.0),
         "eta_hours": round(float(payload.get("eta_minutes") or 15) / 60.0, 2),
         "status": "dispatched",
-        "created_at": datetime.utcnow().isoformat()
+        "created_at": now_iso
     }
 
-    supabase_url = os.getenv("SUPABASE_URL", os.getenv("VITE_SUPABASE_URL", ""))
-    supabase_key = os.getenv("SUPABASE_SERVICE_ROLE_KEY", os.getenv("SUPABASE_KEY", os.getenv("VITE_SUPABASE_ANON_KEY", "")))
+    supabase_url = get_supabase_url()
+    supabase_key = get_supabase_key()
 
     if supabase_url and supabase_key:
         try:
@@ -208,6 +209,7 @@ def log_dispatch(payload: dict = Body(...)):
                 "batch_id": payload.get("batch_id"),
                 "store_id": "MY-KL-001",
                 "event_type": "dispatched",
+                "timestamp": now_iso,
                 "quantity": float(payload.get("quantity") or 10),
                 "metadata": {
                     "receiver_id": payload.get("receiver_id"),

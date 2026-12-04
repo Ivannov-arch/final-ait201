@@ -1,6 +1,7 @@
 from fastapi import FastAPI
 from fastapi.middleware.cors import CORSMiddleware
 
+import backend.config  # noqa: F401 - ensure .env is loaded before routers
 from backend.routers.forecast import router as forecast_router
 from backend.routers.batches import router as batches_router
 from backend.routers.dashboard import router as dashboard_router

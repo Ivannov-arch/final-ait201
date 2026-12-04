@@ -363,8 +363,8 @@ function getEnvKey(key) {
   return ''
 }
 
-const SUPABASE_URL = getEnvKey('VITE_SUPABASE_URL')
-const SUPABASE_KEY = getEnvKey('SUPABASE_SERVICE_ROLE_KEY')
+const SUPABASE_URL = getEnvKey('VITE_SUPABASE_URL') || getEnvKey('SUPABASE_URL')
+const SUPABASE_KEY = getEnvKey('SUPABASE_SERVICE_ROLE_KEY') || getEnvKey('SUPABASE_KEY')
 
 function parseDateIso(dStr, fallbackDays = 7) {
   if (!dStr) {
@@ -384,22 +384,23 @@ function rowToSupabase(r) {
   const price = parseFloat(r.unit_price_myr) || 5.0
   let riskLabel = 'LOW'
   let route = 'Normal Sale'
-  let discountPct = 0
+  let discountFraction = 0
   let channel = 'retail'
 
   if (dte <= 1) {
     riskLabel = 'HIGH'
     route = 'Donation'
     channel = 'closed_ngo'
-    discountPct = 0
+    discountFraction = 1.0
   } else if (dte <= 3) {
     riskLabel = 'MODERATE'
     route = 'Dynamic Markdown'
     channel = 'retail'
-    discountPct = dte <= 2 ? 0.35 : 0.20
+    discountFraction = dte === 2 ? 0.25 : 0.15
   }
 
-  const discountedPrice = discountPct > 0 ? parseFloat((price * (1 - discountPct)).toFixed(2)) : price
+  const discountPct = parseFloat((discountFraction * 100).toFixed(2))
+  const discountedPrice = discountFraction > 0 ? parseFloat((price * (1 - discountFraction)).toFixed(2)) : price
   const expectedValue = parseFloat((qty * (route === 'Donation' ? 0 : discountedPrice)).toFixed(2))
   const rawId = r.lot_id || r.batch_id || 'LOT-1000'
   let batchId = String(rawId)
@@ -1367,5 +1368,6 @@ function localApiPlugin() {
 }
 
 export default defineConfig({
+  envDir: '..',
   plugins: [react(), localApiPlugin()],
 })

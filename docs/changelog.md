@@ -1,7 +1,7 @@
 # Project Changelog — AIT201 Data Pipeline
 **Scope:** All dataset work done on the data/preprocessing side  
-**Author:** Jeffrey Khang (Data Person)  
-**Last Updated:** 2026-11-13
+**Author:** Jeffrey Khang (Data Person) & Team  
+**Last Updated:** 2026-12-04
 
 ---
 
@@ -295,6 +295,8 @@ For each broken row:
 | 2026-11-13 | ML class imbalance (HIGH 1.7%) | ✅ Root cause fixed via Fix 1 + Fix 2 |
 | 2026-11-16 | Step 7 Spoilage Classifier ML & Git LFS | ✅ Completed — XGBoost Champion + Continuous Tier 2 |
 | 2026-11-16 | Step 11 Smart Dispatch Cargo Estimator | ✅ Completed — XGBoost Regressor (R² = 95.5%, MAE = 1.37 kg) |
+| 2026-12-04 | Person 4 Critical fixes (env, schema, receivers, `/api/recommend`, dedup) | ✅ Code & SQL migration done; re-run `upload_batches.py` live to refresh `discount_percent` |
+| 2026-12-04 | Person 4 High/Medium/Phase 2 items (`P4-API-03`, `P4-RE-02..05`, `P4-ING-01`) | ⚠️ Documented in `docs/PERSON_4_FIXING.md` — pending implementation |
 
 ---
 
@@ -327,3 +329,26 @@ For each broken row:
 - **Model Performance:** **$R^2 = 95.45\%$**, **$\text{MAE} = 1.37\text{ kg}$**, **$\text{RMSE} = 1.94\text{ kg}$**.
 - **Logistics Integration:** Automatically outputs cargo weight (kg), vehicle category (Motorcycle Courier $\le 25\text{ kg}$, Cargo Van $25\text{--}150\text{ kg}$, Heavy Truck $>150\text{ kg}$), cold-chain refrigeration requirement, temperature specs, and target facility type (Cold-Storage Food Bank vs Standard Pantry).
 - **Chained Integration:** Plugs directly into `predict_spoilage_risk()` output to feed Person 5's OSRM routing engine.
+
+---
+
+## 2026-12-04
+
+### [AUDIT] Person 4 Codebase & API Connectivity Audit ✅
+**Deliverable:** `docs/PERSON_4_FIXING.md`  
+Audited all Person 4 modules (`src/engine/`, `src/ingest/`, `database/`, `.env`) and their cross-module wiring with FastAPI (`backend/`), React/Vite (`frontend/`), and Person 5's dispatch/receiver configs. Documented 14 issues across Critical, High, Medium, and Phase 2 tiers.
+
+---
+
+### [FIX] Person 4 Critical Tier — Env, Schema, Receivers & `/api/recommend` 🔧
+**Files updated:**
+- `.env`, `.env.example`, `frontend/vite.config.js`: Added `VITE_SUPABASE_URL` & `VITE_SUPABASE_ANON_KEY`, configured `envDir: '..'` and `SUPABASE_URL`/`SUPABASE_KEY` fallbacks, and aligned `rowToSupabase()` `discount_percent` to `0–100` (`1 → 40`, `2 → 25`, `3 → 15`).
+- `backend/config.py`, `backend/main.py`, `backend/routers/transactions.py`, `backend/routers/dispatch.py`: Added centralized `python-dotenv` loader and key alias resolution; added UTC `timestamp` to `simulation_events` inserts.
+- `backend/routers/recommend.py`: Added missing `discount_fraction` to `POST /api/recommend` response and changed `total_surplus_volume` default from `100.0` to `0.0`.
+- `database/schema.sql`, `database/seed_receivers.sql`, `database/migrate_person4_critical.sql`: Widened `batches.discount_percent` from `NUMERIC(5, 4)` to `NUMERIC(5, 2)`, added `DEFAULT NOW()` on `simulation_events.timestamp`, added `cold_storage` + `contact` on `receivers`, and aligned receiver seed IDs from `RCV-001`–`RCV-015` to `REC-01`–`REC-20` matching `data/processed/receivers_list.csv` and Person 5 routers.
+- `src/engine/evaluate_inventory.py`, `data/processed/lots_routed.csv`, `output/lots_routed.csv`: Fixed stale `discount_percent` docstring (`0.0–100.0`) and regenerated `lots_routed.csv` from 990-row `lots_base.csv` (keeping Option B `is_surplus` behavior: 907 Dynamic Markdown, 83 Donation; `discount_percent` in `[15.0, 25.0, 100.0]`).
+
+**Live Supabase DB Actions Verified:**
+- Executed `database/migrate_person4_critical.sql` and `database/seed_receivers.sql` in Supabase SQL Editor.
+- Identified and deleted 990 orphaned `CAN-*` duplicate rows from `public.batches` (0 references in `dispatch_log`/`simulation_events`), restoring `v_dashboard_summary` to **990** `LOT-*` batches.
+- Verified `pytest tests/test_rule_engine.py -v` (**45/45 passed**) and `python src/ingest/upload_batches.py --dry-run` (**990 batches / 2,644 events validated**).
