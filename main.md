@@ -148,54 +148,50 @@ Table 2 and Figure 2a show that MODERATE is the smallest risk group (16.37%), mo
 
 Spoilage Risk Class Distribution (n = 89,880)
 
-<table><thead><tr><th>Spoilage Risk Tier</th><th>Number of Retail Receipts</th><th>Share (%)</th></tr></thead><tbody><tr><th>LOW</th><td>59,221</td><td>65.9</td></tr><tr><th>MODERATE</th><td>17,976</td><td>20.0</td></tr><tr><th>HIGH</th><td>12,683</td><td>14.1</td></tr></tbody></table>
+<table><thead><tr><th>Spoilage Risk Tier</th><th>Number of Retail Receipts</th><th>Share (%)</th></tr></thead><tbody><tr><th>LOW</th><td>38,130</td><td>42.42</td></tr><tr><th>MODERATE</th><td>14,710</td><td>16.37</td></tr><tr><th>HIGH</th><td>37,040</td><td>41.21</td></tr></tbody></table>
 
 Days-to-Expiry (DTE) Distribution Across Risk Tiers
 
-<table><thead><tr><th>Risk Tier</th><th>Lower whisker</th><th>Q1</th><th>Median</th><th>Q3</th><th>Upper whisker</th><th>Outliers</th></tr></thead><tbody><tr><th>LOW</th><td>0</td><td>3.5</td><td>6</td><td>15</td><td>25</td><td></td></tr><tr><th>MODERATE</th><td>0</td><td>2.5</td><td>5</td><td>11</td><td>24</td><td>25</td></tr><tr><th>HIGH</th><td>0</td><td>1.5</td><td>3</td><td>7</td><td>16</td><td>25</td></tr></tbody></table>
+<table><thead><tr><th>Risk Tier</th><th>Q1 (days)</th><th>Median (days)</th><th>Q3 (days)</th><th>Max (days)</th></tr></thead><tbody><tr><th>LOW</th><td>3.0</td><td>6.0</td><td>12.0</td><td>361.0</td></tr><tr><th>MODERATE</th><td>2.0</td><td>4.0</td><td>10.0</td><td>352.0</td></tr><tr><th>HIGH</th><td>2.0</td><td>5.0</td><td>16.0</td><td>362.0</td></tr></tbody></table>
 
 **(a)** Spoilage risk class distribution ($N = 89,880$). **(b)** DTE distribution across risk tiers.
 
 **Figure 2:** Exploratory analysis of retail spoilage risk tiers and days-to-expiry (DTE) dynamics.
 
-As illustrated in the departmental risk heatmap (Figure 3), perishable categories such as Meat, Seafood, and Frozen Meals experience elevated spoilage risk (HIGH risk > 40%), whereas ambient and prepared lines such as Bakery, Dairy, and Ready-to-Eat demonstrate greater baseline stability (LOW risk reaching up to 50%).
+As illustrated in the departmental risk heatmap (Figure 3), `waste_pct`-derived HIGH risk exceeds 40% in Frozen Meals (63.2%), Beverages (42.0%), Meat (40.9%), and Seafood (40.3%), whereas Ready-to-Eat (50.3%), Dairy (47.1%), and Bakery (47.1%) show the largest LOW-risk shares.
 
 6
 
 Spoilage Risk Proportion by Food Category (%)
 
-<table><thead><tr><th>Retail Food Category</th><th>LOW</th><th>MODERATE</th><th>HIGH</th></tr></thead><tbody><tr><th>Ready_to_Eat</th><td>52.5</td><td>20.2</td><td>27.3</td></tr><tr><th>Seafood</th><td>53.9</td><td>22.3</td><td>23.8</td></tr><tr><th>Meat</th><td>57.6</td><td>22.9</td><td>19.4</td></tr><tr><th>Deli</th><td>64.3</td><td>21.2</td><td>14.5</td></tr><tr><th>Dairy</th><td>64.9</td><td>21.6</td><td>13.4</td></tr><tr><th>Produce</th><td>70.0</td><td>19.6</td><td>10.4</td></tr><tr><th>Bakery</th><td>74.1</td><td>18.0</td><td>7.9</td></tr><tr><th>Beverages</th><td>78.0</td><td>16.8</td><td>5.2</td></tr><tr><th>Frozen_Meals</th><td>81.5</td><td>14.7</td><td>3.8</td></tr></tbody></table>
+<table><thead><tr><th>Retail Food Category</th><th>LOW</th><th>MODERATE</th><th>HIGH</th></tr></thead><tbody><tr><th>Frozen_Meals</th><td>29.8</td><td>7.1</td><td>63.2</td></tr><tr><th>Beverages</th><td>40.8</td><td>17.2</td><td>42.0</td></tr><tr><th>Meat</th><td>39.3</td><td>19.8</td><td>40.9</td></tr><tr><th>Seafood</th><td>42.1</td><td>17.6</td><td>40.3</td></tr><tr><th>Produce</th><td>42.0</td><td>18.5</td><td>39.5</td></tr><tr><th>Deli</th><td>43.1</td><td>19.0</td><td>37.8</td></tr><tr><th>Dairy</th><td>47.1</td><td>16.8</td><td>36.1</td></tr><tr><th>Ready_to_Eat</th><td>50.3</td><td>13.7</td><td>36.0</td></tr><tr><th>Bakery</th><td>47.1</td><td>17.6</td><td>35.3</td></tr></tbody></table>
 
 **Figure 3:** Proportion of spoilage risk tiers across retail food categories (%). Perishable goods exhibit severe vulnerability to spoilage compared to shelf-stable and frozen lines.
 
 ## **2.4.2 Feature Correlations**
 
-To understand the underlying drivers of food deterioration and evaluate feature relationships, we evaluated the Pearson correlation matrix across candidate store-level features and the target spoilage risk (Figure 4).
+To understand the underlying drivers of food deterioration and evaluate feature relationships, we evaluated the Pearson correlation matrix across candidate store-level features and the target `waste_pct` (Figure 4).
 
 7
 
 ### **Empirical Feature Correlation Matrix (n = 89,880 retail records)**
-**Key drivers: Temp Deviation (+0.32), Handling Quality (-0.39), and Sensitivity (+0.26)**
+**Key drivers against waste_pct: Stock Pressure (+0.52), Days to Expiry (+0.38), Storage Temp (-0.33)**
 
-<table><tr><td></td><th colspan="8">Pearson Correlation Coefficient (r)</th></tr><tr><td></td><th>Days to Expiry (DTE)</th><th>Storage Temp (°C)</th><th>Temp Deviation</th><th>Stock Pressure</th><th>Spoilage Sensitivity</th><th>Handling Score</th><th>Daily Demand</th><th>Spoilage Risk (Target)</th></tr><tr><td>Days to Expiry (DTE)</td><td>1.00</td><td>-0.73</td><td>0.01</td><td>0.76</td><td>-0.56</td><td>-0.00</td><td>-0.28</td><td>-0.15</td></tr><tr><td>Storage Temp (°C)</td><td>-0.73</td><td>1.00</td><td>-0.01</td><td>-0.60</td><td>0.19</td><td>-0.00</td><td>0.24</td><td>0.04</td></tr><tr><td>Temp Deviation</td><td>0.01</td><td>-0.01</td><td>1.00</td><td>0.01</td><td>-0.00</td><td>-0.00</td><td>-0.00</td><td>0.32</td></tr><tr><td>Stock Pressure</td><td>0.76</td><td>-0.60</td><td>0.01</td><td>1.00</td><td>-0.47</td><td>-0.00</td><td>-0.24</td><td>-0.12</td></tr><tr><td>Spoilage Sensitivity</td><td>-0.56</td><td>0.19</td><td>-0.00</td><td>-0.47</td><td>1.00</td><td>0.00</td><td>0.36</td><td>0.26</td></tr><tr><td>Handling Score</td><td>-0.00</td><td>-0.00</td><td>-0.00</td><td>-0.00</td><td>0.00</td><td>1.00</td><td>-0.00</td><td>-0.39</td></tr><tr><td>Daily Demand</td><td>-0.28</td><td>0.24</td><td>-0.00</td><td>-0.24</td><td>0.36</td><td>-0.00</td><td>1.00</td><td>0.17</td></tr><tr><td>Spoilage Risk (Target)</td><td>-0.15</td><td>0.04</td><td>0.32</td><td>-0.12</td><td>0.26</td><td>-0.39</td><td>0.17</td><td>1.00</td></tr></table>
+<table><tr><td></td><th colspan="8">Pearson Correlation Coefficient (r)</th></tr><tr><td></td><th>Days to Expiry (DTE)</th><th>Storage Temp (°C)</th><th>Temp Deviation</th><th>Stock Pressure</th><th>Spoilage Sensitivity</th><th>Handling Score</th><th>Daily Demand</th><th>Waste % (Target)</th></tr><tr><td>Days to Expiry (DTE)</td><td>1.00</td><td>-0.73</td><td>0.01</td><td>0.76</td><td>-0.56</td><td>-0.00</td><td>-0.28</td><td>0.38</td></tr><tr><td>Storage Temp (°C)</td><td>-0.73</td><td>1.00</td><td>-0.01</td><td>-0.60</td><td>0.19</td><td>-0.00</td><td>0.24</td><td>-0.33</td></tr><tr><td>Temp Deviation</td><td>0.01</td><td>-0.01</td><td>1.00</td><td>0.01</td><td>-0.00</td><td>-0.00</td><td>-0.00</td><td>0.02</td></tr><tr><td>Stock Pressure</td><td>0.76</td><td>-0.60</td><td>0.01</td><td>1.00</td><td>-0.47</td><td>-0.00</td><td>-0.24</td><td>0.52</td></tr><tr><td>Spoilage Sensitivity</td><td>-0.56</td><td>0.19</td><td>-0.00</td><td>-0.47</td><td>1.00</td><td>0.00</td><td>0.36</td><td>-0.25</td></tr><tr><td>Handling Score</td><td>-0.00</td><td>-0.00</td><td>-0.00</td><td>-0.00</td><td>0.00</td><td>1.00</td><td>-0.00</td><td>0.02</td></tr><tr><td>Daily Demand</td><td>-0.28</td><td>0.24</td><td>-0.00</td><td>-0.24</td><td>0.36</td><td>-0.00</td><td>1.00</td><td>-0.22</td></tr><tr><td>Waste % (Target)</td><td>0.38</td><td>-0.33</td><td>0.02</td><td>0.52</td><td>-0.25</td><td>0.02</td><td>-0.22</td><td>1.00</td></tr></table>
 
-**Figure 4:** Empirical Pearson correlation matrix across 89,880 retail records, showing relationships among spoilage risk and candidate store-level features.
+**Figure 4:** Empirical Pearson correlation matrix across 89,880 retail records, showing relationships among `waste_pct` and candidate store-level features.
 
-The empirical correlation structure confirms key domain hypotheses:
+The empirical correlation structure against `waste_pct` highlights key operational drivers:
 
-* **Thermal abuse accelerates spoilage:** Temperature deviation from cold-chain specifications shows a strong positive correlation with spoilage risk ($r = +0.32$), consistent with domain evidence that even short refrigeration failures significantly shorten product shelf life.
+* **Inventory overstock pressure drives waste:** Stock pressure exhibits the strongest positive correlation with `waste_pct` ($r = +0.52$), confirming that ordering quantities exceeding daily demand is the primary intake driver of retail shrinkage.
 
-* **Handling and storage hygiene mitigate risk:** Handling quality exhibits a strong negative correlation ($r = -0.39$), indicating that store-level hygiene protocols effectively prevent physical rot.
+* **Shelf-life and cold-storage structure:** Days-to-expiry correlates positively ($r = +0.38$) and storage temperature negatively ($r = -0.33$) with `waste_pct`, reflecting bulk-ordered frozen and chilled lines (e.g., Frozen Meals) accumulating higher relative waste when stock turns slowly.
 
-* **Inherent product sensitivity:** Commodity sensitivity correlates positively ($r = +0.26$), explaining why meat and seafood experience elevated spoilage even under moderate shelf-life buffers.
+* **Demand velocity and sensitivity:** Daily demand correlates negatively ($r = -0.22$) and commodity sensitivity correlates at $r = -0.25$ with `waste_pct`, indicating that slower-moving items experience higher proportional waste.
 
-* **Non-linear interaction between DTE and inventory pressure:** Days-to-expiry alone exhibits weak linear correlation with spoilage risk ($r = -0.15$), with median DTE shifting from 6.0 days for LOW to 3.0 days for HIGH risk (Figure 2b). However, DTE interacts non-
+* **Non-linear interaction across intake features:** Median DTE varies non-monotonically across risk tiers—6.0 days for LOW, 4.0 days for MODERATE, and 5.0 days for HIGH (Figure 2b)—while transit temperature deviation ($r = +0.02$) and handling score ($r = +0.02$) show negligible linear correlation with `waste_pct`. This interaction between DTE, stock pressure, and category dynamics empirically justifies gradient-boosted decision trees (XGBoost) over simple linear or DTE-only rules.
 
-8
-
-linearly with stock pressure ($r = -0.12$) and category vulnerability, empirically justifying gradient-boosted decision trees (XGBoost) over simple linear classifiers.
-
-These variables (temperature deviation and handling scores) are not recorded at store receiving docks, so the model relies on observable intake proxies instead (Section 3.1).
+Transit sensor variables (temperature deviation and handling scores) are also unrecorded at store receiving docks, so the production model relies strictly on observable intake features (Section 3.1).
 
 ### **2.4.3 Demand and Sales Patterns**
 
@@ -220,7 +216,7 @@ The cargo regression dataset contains 8,000 records of food waste events. As det
 
 Donation Cargo Vehicle Tier Allocation (Determined by Cargo Regressor)
 
-<table><thead><tr><th>Vehicle tier</th><th>Donation lots (%)</th><th>Evacuation batches</th></tr></thead><tbody><tr><th>Motorcycle (&#x3C;= 25 kg)</th><td>63.0</td><td>5,040</td></tr><tr><th>Cargo Van (25-200 kg)</th><td>29.0</td><td>2,320</td></tr><tr><th>Heavy Truck (> 200 kg)</th><td>8.0</td><td>640</td></tr></tbody></table>
+<table><thead><tr><th>Vehicle tier</th><th>Donation lots (%)</th><th>Evacuation batches</th></tr></thead><tbody><tr><th>Motorcycle (&#x3C;= 25 kg)</th><td>96.8</td><td>7,740</td></tr><tr><th>Cargo Van (25-200 kg)</th><td>3.1</td><td>247</td></tr><tr><th>Heavy Truck (> 200 kg)</th><td>0.2</td><td>13</td></tr></tbody></table>
 
 <table><thead><tr><th>Food category</th><th>Series</th><th>Cumulative Food Waste Recorded (kg)</th><th>Percent</th></tr></thead><tbody><tr><th>Prepared Food</th><td>High Spoilage Waste Streams (Fresh/Prepared)</td><td>13,600</td><td>28.9</td></tr><tr><th>Fruits</th><td>High Spoilage Waste Streams (Fresh/Prepared)</td><td>7,000</td><td>15.4</td></tr><tr><th>Bakery</th><td>Secondary Waste Streams (Meat, Bakery, Dairy)</td><td>7,000</td><td>15.3</td></tr><tr><th>Vegetables</th><td>High Spoilage Waste Streams (Fresh/Prepared)</td><td>6,600</td><td>14.5</td></tr><tr><th>Meat</th><td>Secondary Waste Streams (Meat, Bakery, Dairy)</td><td>6,600</td><td>14.4</td></tr><tr><th>Dairy</th><td>Secondary Waste Streams (Meat, Bakery, Dairy)</td><td>5,200</td><td>11.5</td></tr></tbody></table>
 
@@ -516,7 +512,7 @@ The confusion matrices (Figure 7) show the trade-off made by dual weighting:
 
 19
 
-- **Operational Trade-off:** HIGH recall shifts from 68.75% (5,093 caught of 7,408) to 53.08% (3,932 caught), while HIGH precision rises from 69.29% to 81.66%. Fewer HIGH items are flagged as HIGH, but approximately 82% of HIGH alerts are correct. Crucially, of the 3,476 actual HIGH items not flagged as HIGH, the majority (1,966 receipts, or 56.6%) are shifted into MODERATE warnings rather than being misclassified as safe LOW stock; meanwhile, severe false-safe errors (actual HIGH misclassified as LOW) dropped substantially from 2,186 to 1,510 receipts.
+- **Operational Trade-off:** HIGH recall shifts from 68.75% (5,093 caught of 7,408) to 53.08% (3,932 caught), while HIGH precision rises from 69.29% to 81.66%. Fewer HIGH items are flagged as HIGH, but approximately 82% of HIGH alerts are correct. Crucially, of the 3,476 actual HIGH items not flagged as HIGH, the majority (1,969 receipts, or 56.6%) are shifted into MODERATE warnings rather than being misclassified as safe LOW stock; meanwhile, severe false-safe errors (actual HIGH misclassified as LOW) dropped substantially from 2,186 to 1,507 receipts.
 
 ## **5.2 Demand Forecast Results**
 

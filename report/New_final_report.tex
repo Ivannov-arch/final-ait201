@@ -355,7 +355,7 @@ Table~\ref{tab:risk_dist} and Figure~\ref{fig:eda_risk_dist} show that MODERATE 
     \label{fig:eda_spoilage_overview}
 \end{figure}
 
-As illustrated in the departmental risk heatmap (Figure~\ref{fig:eda_risk_heatmap}), perishable categories such as Meat, Seafood, and Frozen Meals experience elevated spoilage risk (HIGH risk $> 40\%$), whereas ambient and prepared lines such as Bakery, Dairy, and Ready-to-Eat demonstrate greater baseline stability (LOW risk reaching up to $50\%$).
+As illustrated in the departmental risk heatmap (Figure~\ref{fig:eda_risk_heatmap}), \texttt{waste\_pct}-derived HIGH risk exceeds 40\% in Frozen Meals (63.2\%), Beverages (42.0\%), Meat (40.9\%), and Seafood (40.3\%), whereas Ready-to-Eat (50.3\%), Dairy (47.1\%), and Bakery (47.1\%) show the largest LOW-risk shares.
 
 \begin{figure}[H]
     \centering
@@ -371,18 +371,18 @@ To understand the underlying drivers of food deterioration and evaluate feature 
 \begin{figure}[H]
     \centering
     \includegraphics[width=0.78\textwidth]{figures/eda_fig7_correlation_heatmap.png}
-    \caption{Empirical Pearson correlation matrix across 89,880 retail records, showing relationships among spoilage risk and candidate store-level features.}
+    \caption{Empirical Pearson correlation matrix across 89,880 retail records, showing relationships among \texttt{waste\_pct} and candidate store-level features.}
     \label{fig:eda_correlation_matrix}
 \end{figure}
 
-The empirical correlation structure confirms key domain hypotheses:
+The empirical correlation structure against \texttt{waste\_pct} highlights key operational drivers:
 \begin{itemize}[leftmargin=18pt, itemsep=2pt]
-    \item \textbf{Thermal abuse accelerates spoilage:} Temperature deviation from cold-chain specifications shows a strong positive correlation with spoilage risk ($r = +0.32$), consistent with domain evidence that even short refrigeration failures significantly shorten product shelf life.
-    \item \textbf{Handling and storage hygiene mitigate risk:} Handling quality exhibits a strong negative correlation ($r = -0.39$), indicating that store-level hygiene protocols effectively prevent physical rot.
-    \item \textbf{Inherent product sensitivity:} Commodity sensitivity correlates positively ($r = +0.26$), explaining why meat and seafood experience elevated spoilage even under moderate shelf-life buffers.
-    \item \textbf{Non-linear interaction between DTE and inventory pressure:} Days-to-expiry alone exhibits weak linear correlation with spoilage risk ($r = -0.15$), with median DTE shifting from 6.0 days for LOW to 3.0 days for HIGH risk (Figure~\ref{fig:eda_dte_box}). However, DTE interacts non-linearly with stock pressure ($r = -0.12$) and category vulnerability, empirically justifying gradient-boosted decision trees (XGBoost) over simple linear classifiers.
+    \item \textbf{Inventory overstock pressure drives waste:} Stock pressure exhibits the strongest positive correlation with \texttt{waste\_pct} ($r = +0.52$), confirming that ordering quantities exceeding daily demand is the primary intake driver of retail shrinkage.
+    \item \textbf{Shelf-life and cold-storage structure:} Days-to-expiry correlates positively ($r = +0.38$) and storage temperature negatively ($r = -0.33$) with \texttt{waste\_pct}, reflecting bulk-ordered frozen and chilled lines (e.g., Frozen Meals) accumulating higher relative waste when stock turns slowly.
+    \item \textbf{Demand velocity and sensitivity:} Daily demand correlates negatively ($r = -0.22$) and commodity sensitivity correlates at $r = -0.25$ with \texttt{waste\_pct}, indicating that slower-moving items experience higher proportional waste.
+    \item \textbf{Non-linear interaction across intake features:} Median DTE varies non-monotonically across risk tiers---6.0 days for LOW, 4.0 days for MODERATE, and 5.0 days for HIGH (Figure~\ref{fig:eda_dte_box})---while transit temperature deviation ($r = +0.02$) and handling score ($r = +0.02$) show negligible linear correlation with \texttt{waste\_pct}. This interaction between DTE, stock pressure, and category dynamics empirically justifies gradient-boosted decision trees (XGBoost) over simple linear or DTE-only rules.
 \end{itemize}
-These variables (temperature deviation and handling scores) are not recorded at store receiving docks, so the model relies on observable intake proxies instead (Section~\ref{sec:spoilage_method}).
+Transit sensor variables (temperature deviation and handling scores) are also unrecorded at store receiving docks, so the production model relies strictly on observable intake features (Section~\ref{sec:spoilage_method}).
 
 \subsubsection{Demand and Sales Patterns}
 The demand training data contains 1,273,104 daily records from 54 stores and 14 food families, spanning 2013-01-01 to 2017-08-15 from the Corporación Favorita retail dataset in Ecuador. Weekly and monthly patterns provide baseline seasonality; no holiday features are included in the LightGBM models.
@@ -668,7 +668,7 @@ Figure~\ref{fig:confusion_matrices_shift} compares how often each model predicte
 
 The confusion matrices (Figure~\ref{fig:confusion_matrices_shift}) show the trade-off made by dual weighting:
 \begin{itemize}[leftmargin=18pt, itemsep=2pt]
-    \item \textbf{Operational Trade-off:} HIGH recall shifts from 68.75\% (5,093 caught of 7,408) to 53.08\% (3,932 caught), while HIGH precision rises from 69.29\% to 81.66\%. Fewer HIGH items are flagged as HIGH, but approximately 82\% of HIGH alerts are correct. Crucially, of the 3,476 actual HIGH items not flagged as HIGH, the majority (1,966 receipts, or 56.6\%) are shifted into MODERATE warnings rather than being misclassified as safe LOW stock; meanwhile, severe false-safe errors (actual HIGH misclassified as LOW) dropped substantially from 2,186 to 1,510 receipts.
+    \item \textbf{Operational Trade-off:} HIGH recall shifts from 68.75\% (5,093 caught of 7,408) to 53.08\% (3,932 caught), while HIGH precision rises from 69.29\% to 81.66\%. Fewer HIGH items are flagged as HIGH, but approximately 82\% of HIGH alerts are correct. Crucially, of the 3,476 actual HIGH items not flagged as HIGH, the majority (1,969 receipts, or 56.6\%) are shifted into MODERATE warnings rather than being misclassified as safe LOW stock; meanwhile, severe false-safe errors (actual HIGH misclassified as LOW) dropped substantially from 2,186 to 1,507 receipts.
 \end{itemize}
 
 \subsection{Demand Forecast Results}
