@@ -295,6 +295,11 @@ For each broken row:
 | 2026-11-13 | ML class imbalance (HIGH 1.7%) | ✅ Root cause fixed via Fix 1 + Fix 2 |
 | 2026-11-16 | Step 7 Spoilage Classifier ML & Git LFS | ✅ Completed — XGBoost Champion + Continuous Tier 2 |
 | 2026-11-16 | Step 11 Smart Dispatch Cargo Estimator | ✅ Completed — XGBoost Regressor (R² = 95.5%, MAE = 1.37 kg) |
+| 2026-11-16 | Person 2 FastAPI integration (ML spoilage, OSRM dispatch, dashboard) | ✅ Completed (`f289d10`) |
+| 2026-11-17 | Spoilage 19-feature store-compatible refactor & deployment preps | ✅ Completed (`87bb99d`, `9d447f3`, `3254dae`) |
+| 2026-11-18 | UI/UX polish & Dual-Weighted Spoilage Classifier (Option 1 + Option 2) | ✅ Completed (`3c71fd7`, `8686d95`) |
+| 2026-12-04 | Rule Engine Tier 0 (`DTE < 0` Disposal) & Tier 3 ML Override + 39/49 tests | ✅ Completed (`92a1b09`) |
+| 2026-12-04 | EDA figures regenerated from cleaned datasets & LaTeX/`main.md` synced | ✅ Completed (`92a1b09`, `decd599`) |
 | 2026-12-04 | Person 4 Critical fixes (env, schema, receivers, `/api/recommend`, dedup) | ✅ Code & SQL migration done; re-run `upload_batches.py` live to refresh `discount_percent` |
 | 2026-12-04 | Person 4 High/Medium/Phase 2 items (`P4-API-03`, `P4-RE-02..05`, `P4-ING-01`) | ⚠️ Documented in `docs/PERSON_4_FIXING.md` — pending implementation |
 
@@ -332,6 +337,46 @@ For each broken row:
 
 ---
 
+### [FEAT] Person 2 FastAPI Integration — ML Spoilage, OSRM Dispatch & Dashboard ✅
+**Commit:** `f289d10` (`Ivannov-arch`)  
+**Files updated:** `backend/main.py`, `backend/routers/batches.py`, `backend/routers/dispatch.py`, `backend/routers/recommend.py`, `backend/schemas/batch.py`, `backend/services/batch_service.py`, `backend/services/dashboard_service.py`, `docs/INDEPENDENT_TASKS.md`, `docs/PEMBAGIAN_TUGAS.md`, `docs/WORKSTEPS.md`
+- Integrated ML spoilage inference, OSRM routing (`/api/dispatch-route/{batch_id}`), clearance recommendation (`/api/recommend`), and live dashboard summary metrics into FastAPI.
+
+---
+
+## 2026-11-17
+
+### [REFACTOR] Drop US Region Features from Spoilage Classifier (19 Features) ✅
+**Commit:** `87bb99d` (`Ivannov-arch`)  
+**Files updated:** `src/ml/spoilage.py`, `models/spoilage_classifier.pkl`, `notebooks/step7_spoilage_classifier.ipynb`, `experiment.md`
+- Removed US-specific `region` one-hot columns so the classifier relies strictly on 19 store-compatible intake features.
+
+### [DOCS] Presentation References & Scratch Utilities ✅
+**Commit:** `221465a` (`Ivannov-arch`)  
+**Files added:** `docs/PPT_REFERENCES/*`, `scratch/check_deliverables.py`, `scratch/patch_notebook.py`, `scratch/retrain_no_region.py`
+- Added slide/presentation reference notes and helper scripts for retraining without region features and checking deliverables.
+
+### [FEAT] Deployment Preparation & Vercel API Rewrite Fix ✅
+**Commits:** `9d447f3`, `3254dae` (`Ivannov-arch`)  
+**Files added/updated:** `Dockerfile`, `.dockerignore`, `docker-compose.yml`, `render.yaml`, `vercel.json`, `frontend/vercel.json`, `backend/main.py`, `backend/routers/{batches,dispatch,transactions}.py`, `backend/schemas/batch.py`, `backend/services/batch_service.py`, `frontend/src/components/dashboard/DashboardPage.jsx`
+- Added containerization (`Dockerfile`, `docker-compose.yml`), Render/Vercel deployment configs, `/api/transactions` router, and updated Vercel API rewrite destination URL.
+
+---
+
+## 2026-11-18
+
+### [DOCS] UI/UX Guides & Design Token Refinements ✅
+**Commits:** `341f9bc`, `3c71fd7` (`Ivannov-arch`)  
+**Files added/updated:** `docs/UI_UX_GUIDE/*` (`7_Mistakes.md`, `Genius_Designer.md`, `UI_UX_from_zero.md`, `UI_UX_in_10_minutes.md`), `frontend/src/index.css`, `frontend/src/components/dashboard/{dashboard.css,dispatchPage.css,DashboardSidebar.jsx,DemandForecastingPage.jsx,InventoryFefoRiskPage.jsx,SalesLogPage.jsx}`
+- Refined design tokens, modal `Escape` key escape hatches, and soft shadow hierarchy across dashboard pages.
+
+### [FEAT] Dual-Weighted Spoilage Model & Hierarchical Gate (Option 1 + Option 2) ✅
+**Commit:** `8686d95` (`Ivannov-arch`)  
+**Files added/updated:** `src/ml/train_spoilage_dual_weighted.py`, `src/ml/spoilage.py`, `models/spoilage_classifier_dual_weighted.pkl`
+- Implemented hierarchical Tier-2 gate (`Option 1`) and dual-weighted XGBoost training (`Option 2`) to balance `MODERATE` and `HIGH` recall.
+
+---
+
 ## 2026-12-04
 
 ### [AUDIT] Person 4 Codebase & API Connectivity Audit ✅
@@ -352,3 +397,26 @@ Audited all Person 4 modules (`src/engine/`, `src/ingest/`, `database/`, `.env`)
 - Executed `database/migrate_person4_critical.sql` and `database/seed_receivers.sql` in Supabase SQL Editor.
 - Identified and deleted 990 orphaned `CAN-*` duplicate rows from `public.batches` (0 references in `dispatch_log`/`simulation_events`), restoring `v_dashboard_summary` to **990** `LOT-*` batches.
 - Verified `pytest tests/test_rule_engine.py -v` (**45/45 passed**) and `python src/ingest/upload_batches.py --dry-run` (**990 batches / 2,644 events validated**).
+
+---
+
+### [FIX] Decision Making Alignment — Tier 0 `DTE < 0` Disposal & Tier 3 ML Override ✅
+**Commit:** `92a1b09` (`Ivannov-arch`)  
+**Files updated:** `src/engine/rule_engine.py`, `backend/routers/recommend.py`, `frontend/vite.config.js`, `frontend/src/components/dashboard/InventoryFefoRiskPage.jsx`, `tests/test_rule_engine.py`, `main.md`, `report/New_final_report.tex`
+- **Tier 0 (`DTE < 0`) Food Safety Gate:** Updated `assign_route()` to route expired lots (`days_to_expiry < 0`) directly to `Disposal` (`channel="waste_compost"`, `0%` discount, `expected_value_myr=0.0`) instead of clamping to `0`, and excluded `DTE < 0` lots from the 30% donation surplus quota in `evaluate_lot_dataframe()`.
+- **Tier 3 ML Early-Warning Override (`DTE > 3`):** Added optional `risk_label` parameter to `assign_route()` and `evaluate_lot_dataframe()`, forwarded from `InventoryFefoRiskPage.jsx` -> `/api/recommend` (`backend/routers/recommend.py` & `frontend/vite.config.js`), elevating `HIGH` to `25%` and `MODERATE` to `15%` proactive `Dynamic Markdown`.
+- **Unit Tests:** Updated `DTE < 0` expectations to `Disposal` and added `TestMlEarlyWarningOverride` (`39` test methods / `49` parametrized test cases passing).
+- **Report Sync:** Aligned `main.md` and `report/New_final_report.tex` with real Supabase table names (`batches`, `simulation_events`, `receivers`, `dispatch_log`, `cluster_results`), 4 active food banks (`1,670 kg` total + 20-partner directory reference), `channel='closed_ngo'`, and exact test count (`39` methods / `49` cases).
+
+---
+
+### [DOCS] Regenerate Corrected EDA Figures & Sync Report Statistical Tables ✅
+**Commits:** `92a1b09`, `decd599` (`Ivannov-arch`)  
+**Files added/updated:** `docs/figures/eda_fig{1,2,3,5,7}_*.png`, `report/figures/eda_fig{1,2,3,5,7}_*.png`, `report/New_final_report.tex`, `main.md`
+- Regenerated 5 corrected EDA figures directly from `7_perishable_goods_cleaned.csv` and `11_food_waste_archive_cleaned.csv` (replacing legacy `spoilage_risk`/SMOTE plots):
+  - `eda_fig1_risk_distribution.png`: `LOW 38,130 (42.42%)`, `MODERATE 14,710 (16.37%)`, `HIGH 37,040 (41.21%)` (no SMOTE).
+  - `eda_fig2_dte_boxplot.png`: Median `days_until_expiry` (`LOW 6d`, `MODERATE 4d`, `HIGH 5d`).
+  - `eda_fig3_risk_heatmap.png`: `waste_pct`-derived category risk (`Frozen_Meals HIGH 63.2%`, `Beverages 42.0%`, `Meat 40.9%`, `Seafood 40.3%`).
+  - `eda_fig7_correlation_heatmap.png`: Pearson correlations against `waste_pct` (`stock_pressure +0.52`, `days_until_expiry +0.38`, `storage_temp -0.33`, `spoilage_sensitivity -0.25`, `daily_demand -0.22`).
+  - `eda_fig5_vehicle_tier_donut.png`: Actual `Waste_Quantity` fleet tiers (`Motorcycle <=25 kg: 96.8% / 7,740`, `Cargo Van 25–200 kg: 3.1% / 247`, `Heavy Truck >200 kg: 0.2% / 13`).
+- Updated Section 2.4 (`waste_pct` category/DTE/correlation prose & tables) and Section 5.1.2 confusion matrix text (`1,969` MODERATE / `1,507` LOW) in `report/New_final_report.tex` and `main.md`. *(Note: `report/main.pdf` still requires LaTeX recompilation in Overleaf/MiKTeX.)*
