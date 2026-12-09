@@ -154,10 +154,11 @@ export default function SalesLogPage({
     }, 4500)
   }
 
-  // Active batches: only those with stock > 0 (connected to inventory_master)
+  // Active batches: only sellable stock (stock > 0 and not past its expiry date)
   const activeBatches = batches.filter(b => {
     const qty = b.stockQty !== undefined ? Number(b.stockQty) : parseNum(b.qty)
-    return qty > 0
+    const expired = b.isExpired || b.riskType === 'expired' || Number(b.dteNum) < 0
+    return qty > 0 && !expired
   })
 
   // Find currently selected batch (from active stock only)
@@ -311,11 +312,8 @@ export default function SalesLogPage({
   }
 
   const handleOpenPOS = () => {
-    // Default to first batch that still has stock in inventory_master
-    const firstActive = batches.find(b => {
-      const qty = b.stockQty !== undefined ? Number(b.stockQty) : parseNum(b.qty)
-      return qty > 0
-    })
+    // Default to first batch that still has sellable stock in inventory_master
+    const firstActive = activeBatches[0]
     if (firstActive) {
       setSelectedBatchId(firstActive.id)
     }

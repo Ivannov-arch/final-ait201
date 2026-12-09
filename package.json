@@ -1,0 +1,26 @@
+{
+  "name": "food-cleaning-ait201",
+  "version": "1.0.0",
+  "description": "> ⚠️ **Please run this before anything else:**\r > ```bash\r > git pull --rebase origin main\r > ```\r > karna forced push — repo history was rewritten, so just rebase dulu biar gak conflict.",
+  "main": "index.js",
+  "directories": {
+    "doc": "docs",
+    "test": "tests"
+  },
+  "scripts": {},
+  "repository": {
+    "type": "git",
+    "url": "git+https://github.com/Ivannov-arch/final-ait201.git"
+  },
+  "keywords": [],
+  "author": "",
+  "license": "ISC",
+  "bugs": {
+    "url": "https://github.com/Ivannov-arch/final-ait201/issues"
+  },
+  "homepage": "https://github.com/Ivannov-arch/final-ait201#readme",
+  "devDependencies": {
+    "@playwright/test": "^1.65.2",
+    "@types/node": "^26.6.11"
+  }
+}

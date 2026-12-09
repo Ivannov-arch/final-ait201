@@ -72,7 +72,16 @@ function haversineKm(lat1, lng1, lat2, lng2) {
 function matchReceiverForBatch(batch, receiversList = DEFAULT_RECEIVERS) {
   const activePool = receiversList.length > 0 ? receiversList : DEFAULT_RECEIVERS
   const cat = (batch.category || '').toLowerCase()
-  const suitable = activePool.filter(r => {
+  const requiresCold = COLD_CHAIN_CATEGORIES.some(c => cat.includes(c.toLowerCase()))
+
+  // Cold-chain cargo may only go to a cold-storage receiver.
+  let pool = activePool
+  if (requiresCold) {
+    const coldPool = activePool.filter(r => Boolean(r.coldStorage ?? r.cold_storage))
+    if (coldPool.length > 0) pool = coldPool
+  }
+
+  const suitable = pool.filter(r => {
     const accepted = (r.accepted || (Array.isArray(r.accepted_categories) ? r.accepted_categories.join(', ') : '')).toLowerCase()
     if (accepted.includes('all')) return true
     if ((cat.includes('veg') || cat.includes('produce') || cat.includes('fruit')) && (accepted.includes('vegetables') || accepted.includes('fruits') || accepted.includes('produce'))) return true
@@ -82,9 +91,9 @@ function matchReceiverForBatch(batch, receiversList = DEFAULT_RECEIVERS) {
     return false
   })
 
-  const pool = suitable.length > 0 ? suitable : activePool
+  const chosenPool = suitable.length > 0 ? suitable : pool
   // Prioritize highest available capacity
-  const chosen = [...pool].sort((a, b) => (b.availableKg || 0) - (a.availableKg || 0))[0] || activePool[0]
+  const chosen = [...chosenPool].sort((a, b) => (b.availableKg || 0) - (a.availableKg || 0))[0] || pool[0]
 
   return {
     receiver: chosen,
@@ -1157,7 +1166,7 @@ export default function DispatchPage({
                               <strong>{batch.assignedReceiver.name}</strong>
                             </span>
                             <span className="fg-dispatch-card__partner-eta">
-                              {batch.distanceKm} km · {batch.etaMinutes}m OSRM
+                              ~{batch.distanceKm} km · ~{batch.etaMinutes} min
                             </span>
                           </div>
                           <div className="fg-dispatch-card__actions">

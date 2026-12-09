@@ -8,6 +8,25 @@ export const supabase = (supabaseUrl && supabaseAnonKey)
   ? createClient(supabaseUrl, supabaseAnonKey)
   : null
 
+// ── Calendar-date parser ─────────────────────────────────────────────────────
+// `new Date('2026-12-14')` is parsed as UTC midnight, which becomes the previous
+// day in UTC+8 local time. Always compare calendar dates in local time so DTE
+// and displayed expiry dates never shift by a day.
+export function parseCalendarDate(value) {
+  if (!value) return null
+  const raw = String(value).trim()
+  const iso = raw.match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (iso) return new Date(Number(iso[1]), Number(iso[2]) - 1, Number(iso[3]))
+  const parsed = new Date(raw)
+  if (isNaN(parsed.getTime())) return null
+  return new Date(parsed.getFullYear(), parsed.getMonth(), parsed.getDate())
+}
+
+export function startOfToday() {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
+}
+
 // ── Map Supabase row → Frontend Batch Object (BUG-INV-01 fix: standard LOT-XXXX format)
 export function supabaseRowToBatch(r) {
   const rawId = r.lot_id || r.batch_id || `LOT-${r.product_id ? String(r.product_id).replace(/\D/g, '') : '1000'}`
@@ -22,12 +41,9 @@ export function supabaseRowToBatch(r) {
   const cost  = parseFloat(r.cost_price_myr) || price * 0.70
   let dte   = Number(r.days_to_expiry) || 0
   if (r.expiry_date) {
-    const exp = new Date(r.expiry_date)
-    if (!isNaN(exp.getTime())) {
-      const now = new Date()
-      const dExp = new Date(exp.getFullYear(), exp.getMonth(), exp.getDate())
-      const dNow = new Date(now.getFullYear(), now.getMonth(), now.getDate())
-      dte = Math.round((dExp - dNow) / (1000 * 60 * 60 * 24))
+    const exp = parseCalendarDate(r.expiry_date)
+    if (exp) {
+      dte = Math.round((exp - startOfToday()) / (1000 * 60 * 60 * 24))
     }
   }
 

@@ -152,9 +152,12 @@ export default function DispatchRouteMap({ batch, isVisible, onRouteLoaded }) {
     const baseReceiver = receiverIdx >= 0 ? ALL_RECEIVERS[receiverIdx] : ALL_RECEIVERS[0]
     const receiver = {
       ...baseReceiver,
+      id: b.assignedReceiver?.id ?? baseReceiver.id,
+      name: b.assignedReceiver?.name ?? baseReceiver.name,
       lat: b.assignedReceiver?.coords?.[0] ?? baseReceiver.lat,
       lng: b.assignedReceiver?.coords?.[1] ?? baseReceiver.lng,
-      location: b.assignedReceiver?.location ?? baseReceiver.location
+      location: b.assignedReceiver?.location ?? baseReceiver.location,
+      cold_storage: b.assignedReceiver?.coldStorage ?? b.assignedReceiver?.cold_storage ?? baseReceiver.cold_storage,
     }
 
     // ── Step 1: Fetch cargo specs from backend (no geometry needed from here) ─

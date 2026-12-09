@@ -73,6 +73,25 @@ RECEIVERS = [
 ]
 
 
+def _infer_cold_storage(row: dict) -> bool:
+    """Best-effort cold-chain capability when the receivers table omits the flag.
+
+    The Supabase `receivers` table does not carry a `cold_storage` column, so it
+    must be inferred. Facilities that accept chilled categories (meat, seafood,
+    dairy, frozen/perishable goods) or that are full food banks are treated as
+    cold-chain capable; explicit column values always win.
+    """
+    if row.get("cold_storage") is not None:
+        return bool(row.get("cold_storage"))
+    cats = row.get("accepted_categories") or []
+    if isinstance(cats, str):
+        cats = [cats]
+    text = " ".join(str(c) for c in cats).lower()
+    if any(token in text for token in ("meat", "seafood", "dairy", "frozen", "perishable")):
+        return True
+    return str(row.get("type") or "").lower() == "food_bank"
+
+
 def _get_receivers() -> list[dict]:
     """Fetch active receivers from Supabase Cloud, falling back to local RECEIVERS."""
     supabase_url = get_supabase_url()
@@ -103,7 +122,7 @@ def _get_receivers() -> list[dict]:
                             "lng": float(r.get("lng") or 101.7139),
                             "capacity_kg": cap,
                             "available_kg": max(0.0, round(cap - occ, 1)),
-                            "cold_storage": bool(r.get("cold_storage", False)),
+                            "cold_storage": _infer_cold_storage(r),
                             "accepted_categories": cats if isinstance(cats, list) else [str(cats)],
                         })
                     return normalized
@@ -181,20 +200,49 @@ def get_dispatch_route(batch_id: str, weather: Optional[str] = "Sunny"):
     requires_cold = cargo_specs["cold_chain_required"]
     receivers = _get_receivers()
 
+    # Food-safety gate: expired stock must never be routed to a food bank.
+    try:
+        from datetime import date, datetime
+
+        exp_raw = str(batch.get("expiryDate") or batch.get("expiry_date") or "")[:10]
+        if exp_raw and (datetime.fromisoformat(exp_raw).date() - date.today()).days < 0:
+            raise HTTPException(
+                status_code=409,
+                detail=(
+                    f"Batch {batch_id} is expired and cannot be donated. "
+                    "Divert it to bio-waste disposal instead."
+                ),
+            )
+    except HTTPException:
+        raise
+    except Exception:
+        pass
+
+    cargo_kg = float(cargo_specs.get("estimated_cargo_kg") or 0.0)
+
+    def _matches_category(r):
+        return any(c.lower() in cat or cat in c.lower() for c in r["accepted_categories"])
+
+    # Cold-chain cargo may only go to a cold-storage receiver. If none matches
+    # the category exactly, fall back to another cold-storage receiver — never
+    # to a non-cold facility.
+    pool = [r for r in receivers if r["cold_storage"]] if requires_cold else receivers
+    if not pool:
+        raise HTTPException(
+            status_code=409,
+            detail=f"No {'cold-storage ' if requires_cold else ''}receiver is currently available.",
+        )
+
     matched_receiver = None
-    for r in receivers:
-        # Check cold storage requirement
-        if requires_cold and not r["cold_storage"]:
-            continue
-        # Check category match
-        cat_matches = any(c.lower() in cat or cat in c.lower() for c in r["accepted_categories"])
-        if cat_matches and r["available_kg"] >= cargo_specs["estimated_cargo_kg"]:
+    for r in pool:
+        if _matches_category(r) and r["available_kg"] >= cargo_kg:
             matched_receiver = r
             break
 
-    # If no cold storage match, take largest capacity receiver
     if not matched_receiver:
-        matched_receiver = max(receivers, key=lambda x: x["available_kg"])
+        # Prefer a receiver that accepts the category, then the largest capacity.
+        category_pool = [r for r in pool if _matches_category(r)] or pool
+        matched_receiver = max(category_pool, key=lambda x: x["available_kg"])
 
     # 3. Compute OSRM Route
     route_info = _fetch_osrm_route(

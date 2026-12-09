@@ -109,11 +109,10 @@ function calendarFeatures(v) {
 function rowToSpoilageLot(r) {
   let dte = r.days_to_expiry !== undefined ? Number(r.days_to_expiry) : NaN
   if (r.expiry_date) {
-    const exp = new Date(r.expiry_date)
-    if (!isNaN(exp.getTime())) {
-      const now = new Date()
+    const exp = parseLotDate(r.expiry_date)
+    if (exp) {
       const dExp = new Date(exp.getFullYear(), exp.getMonth(), exp.getDate())
-      const dNow = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+      const dNow = startOfToday()
       dte = Math.round((dExp - dNow) / (1000 * 60 * 60 * 24))
     }
   }
@@ -235,11 +234,10 @@ function rowToBatch(r, pred = null) {
   // Calculate DTE dynamically from expiry_date if available
   let dte = Number(r.days_to_expiry)
   if (r.expiry_date) {
-    const exp = new Date(r.expiry_date)
-    if (!isNaN(exp.getTime())) {
-      const now = new Date()
+    const exp = parseLotDate(r.expiry_date)
+    if (exp) {
       const dExp = new Date(exp.getFullYear(), exp.getMonth(), exp.getDate())
-      const dNow = new Date(now.getFullYear(), now.getMonth(), now.getDate())
+      const dNow = startOfToday()
       dte = Math.round((dExp - dNow) / (1000 * 60 * 60 * 24))
     }
   }
@@ -323,6 +321,15 @@ function batchToRow(b) {
   const riskMap  = { high: 'High Risk', med: 'Moderate Risk', low: 'Low Risk' }
   const stripUnit = s => String(s || '').replace(/[\d.\s]+/, '').trim() || 'units'
 
+  // Calendar dates must be persisted as ISO (YYYY-MM-DD). The Add/Edit forms
+  // keep a human display string in state ("Jan 8, 2027"), so normalise here —
+  // storing that string directly would break DTE/expiry parsing on reload.
+  const expiryIso = parseDateIso(b.expiryDate, dte)
+  const receivedIso = parseDateIso(b.dateIn, 0)
+  const liveDte = Math.round(
+    (new Date(Number(expiryIso.slice(0, 4)), Number(expiryIso.slice(5, 7)) - 1, Number(expiryIso.slice(8, 10))) - startOfToday()) / 86400000
+  )
+
   return {
     lot_id:             b.id,
     product_name:       b.product,
@@ -331,10 +338,10 @@ function batchToRow(b) {
     uom:                b.uom || stripUnit(b.qty),
     unit_price_myr:     price.toFixed(2),
     cost_price_myr:     cost.toFixed(2),
-    expiry_date:        b.expiryDate || new Date(Date.now() + dte * 86400000).toISOString().split('T')[0],
-    days_to_expiry:     dte,
-    shelf_life_days:    dte + 7,
-    date_received:      b.dateIn || new Date().toISOString().split('T')[0],
+    expiry_date:        expiryIso,
+    days_to_expiry:     liveDte,
+    shelf_life_days:    Math.max(1, Math.round((new Date(Number(expiryIso.slice(0, 4)), Number(expiryIso.slice(5, 7)) - 1, Number(expiryIso.slice(8, 10))) - new Date(Number(receivedIso.slice(0, 4)), Number(receivedIso.slice(5, 7)) - 1, Number(receivedIso.slice(8, 10)))) / 86400000)),
+    date_received:      receivedIso,
     is_promoted:        Number(b.isPromoted ?? b.is_promoted) ? 1 : 0,
     reorder_level:      rl,
     reorder_quantity:   Math.max(rl, Math.round(qty * 0.8)),
@@ -366,20 +373,40 @@ function getEnvKey(key) {
 const SUPABASE_URL = getEnvKey('VITE_SUPABASE_URL') || getEnvKey('SUPABASE_URL')
 const SUPABASE_KEY = getEnvKey('SUPABASE_SERVICE_ROLE_KEY') || getEnvKey('SUPABASE_KEY')
 
+function formatLocalIso(d) {
+  const y = d.getFullYear()
+  const m = String(d.getMonth() + 1).padStart(2, '0')
+  const day = String(d.getDate()).padStart(2, '0')
+  return `${y}-${m}-${day}`
+}
+
+function startOfToday() {
+  const now = new Date()
+  return new Date(now.getFullYear(), now.getMonth(), now.getDate())
+}
+
 function parseDateIso(dStr, fallbackDays = 7) {
   if (!dStr) {
     const d = new Date(); d.setDate(d.getDate() + fallbackDays)
-    return d.toISOString().slice(0, 10)
+    return formatLocalIso(d)
   }
-  if (/^\d{4}-\d{2}-\d{2}$/.test(dStr)) return dStr
+  // Already an ISO calendar date — keep it verbatim (no UTC conversion).
+  const iso = String(dStr).match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`
   const parsed = new Date(dStr)
-  if (!isNaN(parsed.getTime())) return parsed.toISOString().slice(0, 10)
+  if (!isNaN(parsed.getTime())) return formatLocalIso(parsed)
   const d = new Date(); d.setDate(d.getDate() + fallbackDays)
-  return d.toISOString().slice(0, 10)
+  return formatLocalIso(d)
 }
 
 function rowToSupabase(r) {
-  const dte = Number(r.days_to_expiry) || 5
+  const expiryIso = parseDateIso(r.expiry_date, 5)
+  const dateInIso = parseDateIso(r.date_received, -7)
+  const now = startOfToday()
+  const exp = parseLotDate(expiryIso)
+  const dte = exp
+    ? Math.round((new Date(exp.getFullYear(), exp.getMonth(), exp.getDate()) - now) / 86400000)
+    : (Number(r.days_to_expiry) || 5)
   const qty = Number(r.quantity) || 0
   const price = parseFloat(r.unit_price_myr) || 5.0
   let riskLabel = 'LOW'
@@ -387,7 +414,12 @@ function rowToSupabase(r) {
   let discountFraction = 0
   let channel = 'retail'
 
-  if (dte <= 1) {
+  if (dte < 0) {
+    riskLabel = 'HIGH'
+    route = 'Disposal'
+    channel = 'waste_compost'
+    discountFraction = 0
+  } else if (dte <= 1) {
     riskLabel = 'HIGH'
     route = 'Donation'
     channel = 'closed_ngo'
@@ -399,9 +431,14 @@ function rowToSupabase(r) {
     discountFraction = dte === 2 ? 0.25 : 0.15
   }
 
-  const discountPct = parseFloat((discountFraction * 100).toFixed(2))
+  // Supabase `discount_percent` is numeric(5,4): a fraction 0.0000–1.0000,
+  // NOT a 0–100 percentage. Sending 100 here overflows the column and the
+  // whole row is rejected, which is why donation batches used to vanish.
+  const discountPct = parseFloat(discountFraction.toFixed(4))
   const discountedPrice = discountFraction > 0 ? parseFloat((price * (1 - discountFraction)).toFixed(2)) : price
-  const expectedValue = parseFloat((qty * (route === 'Donation' ? 0 : discountedPrice)).toFixed(2))
+  const expectedValue = ['Donation', 'Disposal'].includes(route)
+    ? 0
+    : parseFloat((qty * discountedPrice).toFixed(2))
   const rawId = r.lot_id || r.batch_id || 'LOT-1000'
   let batchId = String(rawId)
   const canMatch = batchId.match(/^CAN-(\d+)$/i)
@@ -418,8 +455,8 @@ function rowToSupabase(r) {
     canonical_category: r.canonical_category || r.category || 'Produce',
     quantity: qty,
     uom: r.uom || 'units',
-    expiry_date: parseDateIso(r.expiry_date, dte),
-    date_received: parseDateIso(r.date_received, -7),
+    expiry_date: expiryIso,
+    date_received: dateInIso,
     shelf_life_days: Number(r.shelf_life_days) || (dte + 7),
     days_to_expiry: dte,
     turnover_ratio: parseFloat(r.turnover_ratio) || 1.5,
@@ -852,6 +889,13 @@ function createApiMiddleware() {
               const receivers = rows.map(r => {
                 const cap = Number(r.capacity) || 200
                 const occ = Number(r.current_occupancy) || 0
+                const cats = Array.isArray(r.accepted_categories) ? r.accepted_categories : ['Produce', 'Bakery']
+                // receivers table has no cold_storage column → infer from type/categories.
+                const inferredCold = r.cold_storage !== undefined && r.cold_storage !== null
+                  ? Boolean(r.cold_storage)
+                  : cats.join(' ').toLowerCase().match(/meat|seafood|dairy|frozen|perishable/)
+                    ? true
+                    : String(r.type || '').toLowerCase() === 'food_bank'
                 return {
                   id: r.receiver_id,
                   name: r.name,
@@ -860,8 +904,8 @@ function createApiMiddleware() {
                   lng: Number(r.lng) || 101.7139,
                   capacity_kg: cap,
                   available_kg: Math.max(0, Math.round((cap - occ) * 10) / 10),
-                  cold_storage: Boolean(r.cold_storage),
-                  accepted_categories: Array.isArray(r.accepted_categories) ? r.accepted_categories : ['Produce', 'Bakery']
+                  cold_storage: inferredCold,
+                  accepted_categories: cats
                 }
               })
               sendJson(res, 200, { status: 'success', total: receivers.length, receivers })
@@ -890,11 +934,38 @@ function createApiMiddleware() {
         'REC-04': { id:'REC-04', name:'Dapur Jalanan Kuala Lumpur',   lat:3.1485, lng:101.6912, cold_storage:false, location:'Panggung Anniversary, KL',                accepted:'Bakery, Prepared Food, Fruits' },
       }
 
-      // Pick receiver by cycling batch number (matches DispatchPage.jsx logic)
-      const digits = batchId.replace(/\D/g, '')
-      const idx = digits ? (parseInt(digits, 10) % 4) : 0
-      const receiverKeys = Object.keys(RECEIVERS_MAP)
-      const receiver = RECEIVERS_MAP[receiverKeys[idx]]
+      // ── Food-safety + cold-chain aware receiver matching ─────────────────────
+      const recsForBatch = readJson(MASTER_JSON)
+      const batchRow = recsForBatch.find(r => matchBatchId(r.lot_id, batchId))
+      const batchCategory = String(batchRow?.category || '')
+      const batchExpiry = batchRow?.expiry_date ? parseDateIso(batchRow.expiry_date, 5) : null
+      if (batchExpiry && batchExpiry < formatLocalIso(startOfToday())) {
+        sendJson(res, 409, {
+          error: `Batch ${batchId} is expired and cannot be donated. Divert it to bio-waste disposal.`
+        })
+        return
+      }
+      const requiresCold = ['meat', 'seafood', 'dairy', 'prepared food'].some(c =>
+        batchCategory.toLowerCase().includes(c)
+      )
+      let receiverPool = Object.values(RECEIVERS_MAP)
+      if (requiresCold) {
+        const coldPool = receiverPool.filter(r => r.cold_storage)
+        if (coldPool.length) receiverPool = coldPool
+      }
+      const catText = batchCategory.toLowerCase()
+      const categoryMatched = receiverPool.filter(r => {
+        const accepted = r.accepted.toLowerCase()
+        if (accepted.includes('all')) return true
+        if (catText.includes('dairy') && accepted.includes('dairy')) return true
+        if (catText.includes('meat') && accepted.includes('meat')) return true
+        if (catText.includes('seafood') && (accepted.includes('meat') || accepted.includes('seafood'))) return true
+        if ((catText.includes('produce') || catText.includes('fruit') || catText.includes('veg')) &&
+            (accepted.includes('produce') || accepted.includes('vegetables') || accepted.includes('fruits'))) return true
+        if (catText.includes('bake') && accepted.includes('bakery')) return true
+        return false
+      })
+      const receiver = (categoryMatched.length ? categoryMatched : receiverPool)[0]
 
       try {
         // Call OSRM public demo server (same as Zero-HungerImpeccable osrmApi.js)
@@ -1094,6 +1165,14 @@ function createApiMiddleware() {
         const params   = new URL(url, 'http://localhost').searchParams
         const storeNbr = parseInt(params.get('store_nbr') || '1', 10)
         const limit    = parseInt(params.get('limit') || '100', 10)
+        if (!Number.isFinite(storeNbr) || storeNbr < 1 || storeNbr > 54) {
+          sendJson(res, 400, { detail: 'Store number must be between 1 and 54.' })
+          return
+        }
+        if (!Number.isFinite(limit) || limit < 1 || limit > 200) {
+          sendJson(res, 400, { detail: 'Limit must be between 1 and 200.' })
+          return
+        }
 
         const forecasts = readJson(FORECAST_JSON)
         

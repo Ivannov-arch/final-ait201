@@ -3,9 +3,11 @@ import DashboardHeader from './DashboardHeader'
 import gsap from 'gsap'
 import { INITIAL_BATCHES, computeDteAndRisk, parseDateToDays, normalizeBatchDte } from './inventoryData'
 
-// Convert "Oct 30, 2026" → "2026-10-30" (for <input type="date"> value)
+// Convert "Oct 30, 2026" or "2026-10-30" → "2026-10-30" (for <input type="date"> value)
 function toInputDate(humanStr) {
   if (!humanStr) return ''
+  const iso = String(humanStr).match(/^(\d{4})-(\d{2})-(\d{2})/)
+  if (iso) return `${iso[1]}-${iso[2]}-${iso[3]}`
   const d = new Date(humanStr)
   if (isNaN(d)) return ''
   const y = d.getFullYear()
@@ -59,6 +61,16 @@ export default function InventoryFefoRiskPage({
   const rawBatches = externalBatches || internalBatches
   const batches = useMemo(() => rawBatches.map(normalizeBatchDte), [rawBatches])
   const setBatches = onUpdateBatches || setInternalBatches
+
+  // Next sequential LOT id — displayed in the Add modal and used when saving,
+  // so the preview can never disagree with the persisted batch id.
+  const nextLotId = useMemo(() => {
+    const maxLotNum = batches.reduce((max, b) => {
+      const m = String(b.id || '').match(/(?:LOT|CAN)-(\d+)/i)
+      return m ? Math.max(max, parseInt(m[1], 10)) : max
+    }, 1284)
+    return `LOT-${maxLotNum + 1}`
+  }, [batches])
 
   const [searchTerm, setSearchTerm] = useState(initialSearch)
 
@@ -694,12 +706,8 @@ export default function InventoryFefoRiskPage({
     const riskScore = preview.score !== undefined ? preview.score : null
     const riskSource = preview.source || 'ml_xgboost'
 
-    // Sequential LOT number: find max existing lot number, increment by 1
-    const maxLotNum = batches.reduce((max, b) => {
-      const m = String(b.id || '').match(/LOT-(\d+)/)
-      return m ? Math.max(max, parseInt(m[1])) : max
-    }, 1284)
-    const newId = `LOT-${maxLotNum + 1}`
+    // Keep the persisted id identical to the preview shown in the Add modal.
+    const newId = nextLotId
     const stockQty = parseFloat(newBatchForm.stockQty) || 10
     const reorderLevel = parseFloat(newBatchForm.reorderLevel) || 10
     const unitPrice = parseFloat(newBatchForm.unitPrice) || 5.00
@@ -2169,7 +2177,7 @@ export default function InventoryFefoRiskPage({
                    <label>Batch ID</label>
                    <input
                      type="text"
-                     value={`LOT-${1000 + batches.length}`}
+                     value={nextLotId}
                      disabled
                      style={{ background: '#f4f8f5', color: '#496354' }}
                    />

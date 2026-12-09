@@ -28,9 +28,50 @@ def _supabase_headers() -> tuple[str, dict[str, str]] | tuple[None, None]:
     }
 
 
+def _to_iso_date(value, fallback_days: int = 0) -> str:
+    """Normalise YYYY-MM-DD / ISO timestamps / human dates to a local calendar date.
+
+    Never uses UTC conversion, which would shift dates by one day in UTC+8.
+    """
+    from datetime import date, datetime, timedelta
+
+    if value:
+        raw = str(value).strip()
+        try:
+            if "T" in raw:
+                return datetime.fromisoformat(raw.replace("Z", "+00:00")).date().isoformat()
+            if len(raw) >= 10 and raw[4] == "-" and raw[7] == "-":
+                return date.fromisoformat(raw[:10]).isoformat()
+            for fmt in ("%b %d, %Y", "%B %d, %Y", "%d %b %Y", "%d/%m/%Y"):
+                try:
+                    return datetime.strptime(raw, fmt).date().isoformat()
+                except ValueError:
+                    continue
+            return datetime.fromisoformat(raw).date().isoformat()
+        except Exception:
+            pass
+    return (date.today() + timedelta(days=fallback_days)).isoformat()
+
+
+def _days_from_expiry(value, fallback: int = 5) -> int:
+    """Return calendar days from today to an expiry date (negative = expired)."""
+    from datetime import date
+
+    if not value:
+        return fallback
+    try:
+        return (date.fromisoformat(_to_iso_date(value)) - date.today()).days
+    except Exception:
+        return fallback
+
+
 def _row_to_supabase(row: dict) -> dict:
     """Convert an internal batch dict into the Supabase `batches` table schema."""
-    dte = int(row.get("days_to_expiry") or 5)
+    expiry_iso = _to_iso_date(row.get("expiry_date"), fallback_days=5)
+    date_in_iso = _to_iso_date(row.get("date_received"), fallback_days=-7)
+    # Always derive DTE from the actual expiry date so the cloud table never
+    # drifts out of sync with the local inventory snapshot.
+    dte = _days_from_expiry(expiry_iso, fallback=int(row.get("days_to_expiry") or 5))
     qty = float(row.get("quantity") or 0.0)
     price = float(row.get("unit_price_myr") or 5.0)
     if dte < 0:
@@ -42,7 +83,10 @@ def _row_to_supabase(row: dict) -> dict:
     else:
         risk_label, route, discount_frac, channel = "LOW", "Normal Sale", 0.0, "retail"
 
-    discount_pct = round(discount_frac * 100.0, 2)
+    # Supabase column is numeric(5,4): it stores a *fraction* (0.0000–1.0000),
+    # not a percentage. Sending 100.0 causes a numeric overflow and silently
+    # drops every donation batch during cloud sync.
+    discount_pct = round(discount_frac, 4)
     discounted_price = round(price * (1.0 - discount_frac), 2) if discount_frac > 0 else round(price, 2)
     expected_value = 0.0 if route in ("Donation", "Disposal") else round(qty * discounted_price, 2)
     lot_id = str(row.get("lot_id") or row.get("batch_id") or "LOT-1000")
@@ -56,8 +100,8 @@ def _row_to_supabase(row: dict) -> dict:
         "canonical_category": row.get("canonical_category") or row.get("category") or "Produce",
         "quantity": qty,
         "uom": row.get("uom") or "units",
-        "expiry_date": str(row.get("expiry_date") or datetime.now(timezone.utc).date().isoformat())[:10],
-        "date_received": str(row.get("date_received") or datetime.now(timezone.utc).date().isoformat())[:10],
+        "expiry_date": expiry_iso,
+        "date_received": date_in_iso,
         "shelf_life_days": int(row.get("shelf_life_days") or max(1, dte + 7)),
         "days_to_expiry": dte,
         "turnover_ratio": float(row.get("turnover_ratio") or 1.5),
@@ -137,88 +181,6 @@ def _ml_risk(record: dict) -> dict | None:
         })
     except Exception:
         return None
-
-
-def predict_live_spoilage(batch_data: dict) -> dict:
-    from datetime import date, datetime
-    try:
-        from src.ml.spoilage import predict_spoilage_risk, _calendar_features
-        today = date.today()
-        exp_str = str(batch_data.get("expiryDate") or batch_data.get("expiry_date") or "")
-        in_str = str(batch_data.get("dateIn") or batch_data.get("date_received") or "")
-        
-        dte = 7
-        if exp_str:
-            try:
-                exp_dt = datetime.strptime(exp_str[:10], "%Y-%m-%d").date()
-                dte = max(0, (exp_dt - today).days)
-            except Exception:
-                pass
-                
-        shelf_life = dte + 7
-        if exp_str and in_str:
-            try:
-                exp_dt = datetime.strptime(exp_str[:10], "%Y-%m-%d").date()
-                in_dt = datetime.strptime(in_str[:10], "%Y-%m-%d").date()
-                shelf_life = max(1, (exp_dt - in_dt).days)
-            except Exception:
-                pass
-                
-        qty = float(batch_data.get("stockQty") or batch_data.get("quantity") or 5)
-        price = float(batch_data.get("unitPrice") or batch_data.get("unit_price_myr") or 2.5)
-        rl = float(batch_data.get("reorderLevel") or batch_data.get("reorder_level") or 20)
-        rq = max(rl, round(qty * 0.8))
-        daily_demand = max(1.0, rq / 7.0)
-        stock_pressure = round(qty / (rl + 1.0), 2)
-        
-        category = str(batch_data.get("category") or "Produce")
-        is_promoted = int(bool(batch_data.get("isPromoted") or batch_data.get("is_promoted") or False))
-        
-        dow, weekend, month = _calendar_features({"date_received": in_str or today.isoformat()})
-        
-        lot = {
-            "days_until_expiry": dte,
-            "shelf_life_days": shelf_life,
-            "initial_quantity": qty,
-            "base_price": price,
-            "daily_demand": daily_demand,
-            "stock_pressure": stock_pressure,
-            "day_of_week": dow,
-            "is_weekend": weekend,
-            "month": month,
-            "is_promoted": is_promoted,
-            "category": category
-        }
-        pred = predict_spoilage_risk(lot)
-        label = pred.get("label", "LOW")
-        score = pred.get("score")
-        risk_map = {"HIGH": ("high", "High Risk"), "MODERATE": ("med", "Moderate Risk"), "LOW": ("low", "Low Risk")}
-        tier, label_display = risk_map.get(label, ("low", "Low Risk"))
-        return {
-            "ok": True,
-            "dte": "1 day" if dte == 1 else f"{dte} days",
-            "dteNum": dte,
-            "risk": label_display,
-            "riskType": tier,
-            "score": score,
-            "raw_label": pred.get("raw_label"),
-            "probabilities": pred.get("probabilities"),
-            "source": "ml_xgboost"
-        }
-    except Exception as e:
-        dte = int(batch_data.get("dteNum") or 5)
-        tier = "high" if dte <= 2 else "med" if dte <= 5 else "low"
-        label = "High Risk" if dte <= 2 else "Moderate Risk" if dte <= 5 else "Low Risk"
-        return {
-            "ok": True,
-            "dte": f"{dte} days",
-            "dteNum": dte,
-            "risk": label,
-            "riskType": tier,
-            "score": None,
-            "source": "heuristic_dte",
-            "error": str(e)
-        }
 
 
 def _format_batch_record(record: dict) -> dict:
@@ -432,11 +394,16 @@ def save_batch_to_csv(batch_data: dict):
     quantity = float(batch_data.get("stockQty") or 25.0)
     unit_price = float(batch_data.get("unitPrice") or 8.5)
     cost_price = round(unit_price * 0.70, 2)
-    dte = int(batch_data.get("dteNum") or 5)
     reorder = int(batch_data.get("reorderLevel") or 15)
     turnover = float(batch_data.get("turnoverRatio") or 2.2)
-    expiry = str(batch_data.get("expiryDate") or "2026-11-20")
-    date_in = str(batch_data.get("dateIn") or "2026-11-14")
+    expiry = _to_iso_date(batch_data.get("expiryDate"), fallback_days=5)
+    date_in = _to_iso_date(batch_data.get("dateIn"), fallback_days=-7)
+    dte = _days_from_expiry(expiry, fallback=int(batch_data.get("dteNum") or 5))
+    try:
+        from datetime import date
+        shelf_life = max(1, (date.fromisoformat(expiry) - date.fromisoformat(date_in)).days)
+    except Exception:
+        shelf_life = max(1, dte + 7)
     uom = str(batch_data.get("unit") or ("kg" if category in ["Produce", "Seafood"] else "pack"))
 
     # ML-powered Spoilage Risk Prediction (Person 1 Model Integration)
@@ -445,7 +412,7 @@ def save_batch_to_csv(batch_data: dict):
         dow, weekend, month = _calendar_features({"date_received": date_in})
         lot_feature_input = {
             "days_until_expiry": dte,
-            "shelf_life_days": max(1, dte + 7),
+            "shelf_life_days": shelf_life,
             "Stock_Quantity": quantity,
             "Sales_Volume": turnover,
             "Unit_Price": unit_price,
@@ -484,7 +451,7 @@ def save_batch_to_csv(batch_data: dict):
         "cost_price_myr": f"{cost_price:.2f}",
         "expiry_date": expiry,
         "days_to_expiry": dte,
-        "shelf_life_days": max(1, dte + 7),
+        "shelf_life_days": shelf_life,
         "date_received": date_in,
         "is_promoted": int(batch_data.get("isPromoted") or batch_data.get("is_promoted") or 0),
         "reorder_level": reorder,
@@ -664,10 +631,7 @@ def predict_live_spoilage(batch_data: dict) -> dict:
     in_d = parse_d(in_str) or today
 
     if exp_d:
-        if in_d > today:
-            dte = max(0, (exp_d - in_d).days)
-        else:
-            dte = max(0, (exp_d - today).days)
+        dte = (exp_d - today).days
         shelf_life = max(1, (exp_d - in_d).days)
     else:
         dte = int(batch_data.get("days_to_expiry") or batch_data.get("dteNum") or 7)
