@@ -165,7 +165,7 @@ CREATE TABLE IF NOT EXISTS public.dispatch_log (
 
     -- Status Lifecycle
     status              VARCHAR(32)     DEFAULT 'SCHEDULED',
-                        -- 'SCHEDULED' | 'IN_TRANSIT' | 'DELIVERED' | 'CANCELLED'
+                        -- 'dispatched' | 'SCHEDULED' | 'IN_TRANSIT' | 'DELIVERED' | 'CANCELLED'
 
     created_at          TIMESTAMPTZ     DEFAULT NOW()
 );

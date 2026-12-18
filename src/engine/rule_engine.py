@@ -98,6 +98,7 @@ def assign_route(
     total_surplus_volume: float = 0.0,
     cumulative_donated_volume: float = 0.0,
     risk_label: str | None = None,
+    market_price_myr: float | None = None,
 ) -> dict[str, Any]:
     """
     Evaluate a single inventory lot and determine its optimal clearance route.
@@ -164,6 +165,7 @@ def assign_route(
                 f"(Food Act 1983) strictly prohibit retail markdown or food-bank "
                 f"donation. Route to licensed bio-waste/composting."
             ),
+            market_price_myr=market_price_myr,
         )
 
     dte = raw_dte
@@ -173,13 +175,15 @@ def assign_route(
 
     # 1. DONATION — imminent expiry (0 <= DTE <= 1); prefer donation if quota allows
     if dte <= 1:
-        return _route_donation_or_cap(
+        res = _route_donation_or_cap(
             dte=dte,
             qty=qty,
             price=price,
             total_surplus_volume=total_surplus_volume,
             cumulative_donated_volume=cumulative_donated_volume,
         )
+        res["market_price_myr"] = round(float(market_price_myr), 2) if market_price_myr else None
+        return res
 
     # 2. DYNAMIC MARKDOWN — approaching expiry (1 < DTE ≤ 3)
     if dte <= 3:
@@ -195,6 +199,7 @@ def assign_route(
                 f"DTE={dte}d surplus lot. Applied tiered markdown: "
                 f"{discount*100:.0f}% off → RM {price * (1 - discount):.2f}/unit."
             ),
+            market_price_myr=market_price_myr,
         )
 
     # 3. SHELF LIFE > 3 DAYS — Tier 3 Proactive Clearance & ML Early-Warning Override
@@ -213,6 +218,7 @@ def assign_route(
                 f"Proactive {discount*100:.0f}% markdown recommended → "
                 f"RM {price * (1 - discount):.2f}/unit."
             ),
+            market_price_myr=market_price_myr,
         )
 
     if is_surplus:
@@ -228,6 +234,7 @@ def assign_route(
                 f"DTE={dte}d with surplus volume (qty={qty:.1f} > demand={demand:.1f}). "
                 f"Early 15% markdown recommended to balance velocity."
             ),
+            market_price_myr=market_price_myr,
         )
 
     # Normal Sale — plenty of shelf life left and demand is healthy
@@ -240,6 +247,7 @@ def assign_route(
         moral_hazard=False,
         reason=f"DTE={dte}d, demand={demand:.1f} ≥ qty={qty:.1f}. "
                f"Full-price sale at RM {price:.2f}.",
+        market_price_myr=market_price_myr,
     )
 
 
@@ -314,10 +322,14 @@ def _make_result(
     channel: str,
     moral_hazard: bool,
     reason: str,
+    market_price_myr: float | None = None,
 ) -> dict[str, Any]:
     """Assemble the standard result dictionary."""
     discounted_price = 0.0 if route in ("Donation", "Disposal") else price * (1.0 - discount)
     expected_value = 0.0 if route in ("Donation", "Disposal") else discounted_price * qty
+    mkt = round(float(market_price_myr), 2) if market_price_myr and market_price_myr > 0 else None
+    if mkt and route == "Dynamic Markdown":
+        reason = f"{reason} (DOSM ref: RM {mkt:.2f})."
 
     return {
         "recommended_route": route,
@@ -328,6 +340,7 @@ def _make_result(
         "channel": channel,
         "moral_hazard_flag": moral_hazard,
         "reason": reason,
+        "market_price_myr": mkt,
     }
 
 

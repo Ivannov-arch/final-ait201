@@ -139,3 +139,16 @@
   - `eda_fig5` reported `63.0% / 29.0% / 8.0%` vehicle tiers instead of `11_food_waste_archive_cleaned.csv` actuals (`96.8% / 3.1% / 0.2%`).
   - Report listed outdated Supabase table names (`inventory_master`, `food_banks`, `ml_evaluation_metrics`), stale receiver list (`Pit Stop Community Cafe`, `2,500 kg`), `channel='closedngo'` OCR typo, `45` test count, and `1,966`/`1,510` confusion matrix text instead of `1,969`/`1,507`.
 - **Fix:** Regenerated all 5 EDA figures from cleaned CSVs into `docs/figures/` and `report/figures/`, and updated `report/New_final_report.tex` and `main.md` to match the live schema, active 4 receivers (`1,670 kg`), `39/49` tests, and `waste_pct` EDA statistics. *(Pending: recompile `report/New_final_report.tex` to `main.pdf` via Overleaf/MiKTeX.)*
+
+---
+
+## 2026-12-19 — Person 4 Post-`dc9409f` Regression & Sync Fixes
+
+### 10. `discount_percent` Scale Split (`0–1` vs `0–100`) & JS Seeder Wipe Risk (`P4-REG-01`, `P4-REG-02`)
+- **Symptom:** Commit `dc9409f` reverted `_row_to_supabase` (`backend/services/batch_service.py`), `rowToSupabase` (`frontend/vite.config.js`), and `scripts/seed_supabase_batches.js` to write `0.0–1.0` fractions assuming `NUMERIC(5, 4)`, while `rule_engine.py`, `lots_routed.csv`, `upload_batches.py`, and `schema.sql` (`NUMERIC(5, 2)`) use `0–100`. Additionally, `seed_supabase_batches.js` deleted every Supabase `batches` row not in 59-row `inventory_master.json`.
+- **Fix:** Restored `0.00–100.00` scaling across all three writers, gated `seed_supabase_batches.js` stale deletion behind `--prune`, added `--dry-run`, and aligned its routing with `rule_engine.py` (FEFO, ML risk overrides, 30% donation quota cap).
+
+### 11. 59-Row Local vs 990-Row Cloud CRUD & Stale Demo Dates (`P4-SYNC-01`, `P4-SYNC-02`, `P4-ING-01`, `P4-RE-04`, `P4-DB-05`)
+- **Symptom:** `update_batch`/`delete_batch` returned `None` for `LOT-*` batches outside 59-row `inventory_master.json`; `lots_routed.csv` still had `2026-10-31` dates (causing HTTP `409` on dispatch); `upload_batches.py` lacked `dispatch_log`/`cluster_results` loaders and DOSM `market_price_myr` wiring; `database/README.md` was stale.
+- **Fix:** Added Supabase fallback + guarded CSV sync (`_sync_csv_mutation`) in `batch_service.py`; added `--refresh-dates`, `dispatch_log`, and `--clusters` loaders to `upload_batches.py`; required `batch_id`/`receiver_id` in `POST /api/dispatch`; added `src/engine/dosm_lookup.py` (`339` `item_code` medians, returning `None` until Person 0 supplies `lookup_item.csv`/`item.parquet`); updated `database/README.md`.
+- **Verification:** `pytest -q` (**61 passed in 12.02s**), `node --check` passed, and live `python src/ingest/upload_batches.py --refresh-dates` upserted **990** `batches`, **2,644** `simulation_events`, and **1** `dispatch_log` row with zero errors.

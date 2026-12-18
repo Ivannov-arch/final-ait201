@@ -269,16 +269,25 @@ def log_dispatch(payload: dict = Body(...)):
     import time
     from datetime import datetime, timezone
 
+    batch_id = str(payload.get("batch_id") or "").strip()
+    receiver_id = str(payload.get("receiver_id") or "").strip()
+    if not batch_id:
+        raise HTTPException(status_code=400, detail="batch_id is required")
+    if not receiver_id:
+        raise HTTPException(status_code=400, detail="receiver_id is required")
+
+    store_id = str(payload.get("store_id") or "MY-KL-001").strip()
+    status = str(payload.get("status") or "dispatched").strip()
     dispatch_id = payload.get("dispatch_id") or f"DSP-{hex(int(time.time()*1000))[2:].upper()}"
     now_iso = datetime.now(timezone.utc).isoformat()
     record = {
         "dispatch_id": dispatch_id,
-        "batch_id": payload.get("batch_id"),
-        "receiver_id": payload.get("receiver_id", "REC-01"),
-        "store_id": "MY-KL-001",
+        "batch_id": batch_id,
+        "receiver_id": receiver_id,
+        "store_id": store_id,
         "distance_km": float(payload.get("distance_km") or 5.0),
         "eta_hours": round(float(payload.get("eta_minutes") or 15) / 60.0, 2),
-        "status": "dispatched",
+        "status": status,
         "created_at": now_iso
     }
 
@@ -301,13 +310,13 @@ def log_dispatch(payload: dict = Body(...)):
             )
             event = {
                 "event_id": f"EVT-{dispatch_id}",
-                "batch_id": payload.get("batch_id"),
-                "store_id": "MY-KL-001",
+                "batch_id": batch_id,
+                "store_id": store_id,
                 "event_type": "dispatched",
                 "timestamp": now_iso,
                 "quantity": float(payload.get("quantity") or 10),
                 "metadata": {
-                    "receiver_id": payload.get("receiver_id"),
+                    "receiver_id": receiver_id,
                     "receiver_name": payload.get("receiver_name"),
                     "distance_km": payload.get("distance_km"),
                     "eta_minutes": payload.get("eta_minutes")

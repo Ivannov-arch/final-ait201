@@ -1,13 +1,18 @@
 /**
  * Seed/refresh the Supabase `batches` table from the local inventory snapshot.
  *
- * Keeps parity with backend/services/batch_service.py::_row_to_supabase:
+ * Keeps parity with src/engine/rule_engine.py:
  * - dates are calendar dates (no UTC shifting)
  * - days_to_expiry is derived from expiry_date
- * - discount_percent is a *fraction* (numeric(5,4)), 1.0 = 100% donation
- * - expired lots become Disposal, never Donation/Normal Sale
+ * - discount_percent is 0.00–100.00 (NUMERIC(5,2)), 100.0 = 100% donation
+ * - expired lots (DTE < 0) become Disposal, never Donation/Normal Sale
+ * - respects ML early-warning overrides & the 30% store donation quota cap
+ * - never deletes existing cloud rows unless --prune is explicitly passed
  *
- * Usage:  node scripts/seed_supabase_batches.js
+ * Usage:
+ *   node scripts/seed_supabase_batches.js
+ *   node scripts/seed_supabase_batches.js --dry-run
+ *   node scripts/seed_supabase_batches.js --prune
  */
 const fs = require('fs');
 const path = require('path');
@@ -24,10 +29,13 @@ function getEnvKey(key) {
   return '';
 }
 
+const DRY_RUN = process.argv.includes('--dry-run');
+const PRUNE = process.argv.includes('--prune');
+
 const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL || getEnvKey('SUPABASE_URL') || getEnvKey('VITE_SUPABASE_URL');
 const SECRET_KEY = process.env.SUPABASE_SERVICE_ROLE_KEY || getEnvKey('SUPABASE_SERVICE_ROLE_KEY');
 
-if (!SUPABASE_URL || !SECRET_KEY) {
+if (!DRY_RUN && (!SUPABASE_URL || !SECRET_KEY)) {
   console.error('Missing SUPABASE_URL / SUPABASE_SERVICE_ROLE_KEY');
   process.exit(1);
 }
@@ -67,26 +75,86 @@ function dteFrom(expiryIso) {
   return Math.round((new Date(y, m - 1, d) - todayLocal()) / 86400000);
 }
 
-const payload = rows.map(b => {
+const DONATION_QUOTA_CAP = 0.30;
+const MARKDOWN_AGGRESSIVE = 0.50;
+const MARKDOWN_TIERS = { 3: 0.15, 2: 0.25, 1: 0.40 };
+const ML_OVERRIDE_DISCOUNTS = { HIGH: 0.25, MODERATE: 0.15 };
+
+function normalizeRiskLabel(raw) {
+  if (raw == null) return null;
+  const s = String(raw).trim().toUpperCase();
+  if (!s || s === 'NONE' || s === 'NAN' || s === 'NULL') return null;
+  if (s.includes('HIGH') || s.includes('CRITICAL')) return 'HIGH';
+  if (s.includes('MODERATE') || s === 'MED' || s.startsWith('MED ')) return 'MODERATE';
+  if (s.includes('LOW')) return 'LOW';
+  return null;
+}
+
+// Pre-compute store-level surplus totals and FEFO order so 30% donation cap matches rule_engine.py
+const prepared = rows.map(b => {
   const expiryIso = iso(parseDate(b.expiry_date, 5));
   const receivedIso = iso(parseDate(b.date_received, -7));
   const dte = dteFrom(expiryIso);
   const qty = Number(b.quantity) || 0;
   const price = parseFloat(b.unit_price_myr) || 5.0;
+  const storeId = b.store_id || 'MY-KL-001';
+  const normRisk = normalizeRiskLabel(b.risk_label);
+  const dailyDemand = Math.max(1.0, (Number(b.reorder_quantity) || 10) / 7.0);
+  const demand3d = b.demand_forecast_3d != null ? Number(b.demand_forecast_3d) : dailyDemand * 3.0;
+  const isSurplus = dte >= 0 && (dte <= 3 || qty > demand3d);
+  return { b, expiryIso, receivedIso, dte, qty, price, storeId, normRisk, isSurplus };
+});
 
-  let riskLabel, route, discountFrac, channel;
+const totalSurplusByStore = {};
+for (const item of prepared) {
+  if (item.isSurplus) {
+    totalSurplusByStore[item.storeId] = (totalSurplusByStore[item.storeId] || 0) + item.qty;
+  }
+}
+
+// Process in FEFO order (lowest DTE first) for cumulative donation tracking
+prepared.sort((a, b) => a.dte - b.dte);
+const donatedByStore = {};
+
+const payload = prepared.map(({ b, expiryIso, receivedIso, dte, qty, price, storeId, normRisk }) => {
+  const totalSurplus = totalSurplusByStore[storeId] || 0;
+  const donatedSoFar = donatedByStore[storeId] || 0;
+
+  let riskLabel, route, discountFrac, channel, moralHazard = false;
   if (dte < 0) {
     riskLabel = 'HIGH'; route = 'Disposal'; discountFrac = 0; channel = 'waste_compost';
   } else if (dte <= 1) {
-    riskLabel = 'HIGH'; route = 'Donation'; discountFrac = 1.0; channel = 'closed_ngo';
+    riskLabel = normRisk || 'HIGH';
+    const quotaOk = totalSurplus <= 0 || (donatedSoFar + qty) <= totalSurplus * DONATION_QUOTA_CAP;
+    if (quotaOk) {
+      route = 'Donation'; discountFrac = 1.0; channel = 'closed_ngo';
+      donatedByStore[storeId] = donatedSoFar + qty;
+    } else {
+      route = 'Dynamic Markdown'; discountFrac = MARKDOWN_AGGRESSIVE; channel = 'retail';
+      moralHazard = true;
+    }
   } else if (dte <= 3) {
-    riskLabel = 'MODERATE'; route = 'Dynamic Markdown'; discountFrac = dte === 2 ? 0.25 : 0.15; channel = 'retail';
+    riskLabel = normRisk || 'MODERATE';
+    route = 'Dynamic Markdown';
+    discountFrac = MARKDOWN_TIERS[dte] || 0.15;
+    channel = 'retail';
+  } else if (normRisk && ML_OVERRIDE_DISCOUNTS[normRisk]) {
+    riskLabel = normRisk;
+    route = 'Dynamic Markdown';
+    discountFrac = ML_OVERRIDE_DISCOUNTS[normRisk];
+    channel = 'retail';
   } else {
-    riskLabel = 'LOW'; route = 'Normal Sale'; discountFrac = 0; channel = 'retail';
+    riskLabel = normRisk || 'LOW';
+    route = 'Normal Sale';
+    discountFrac = 0;
+    channel = 'retail';
   }
 
-  const discountPct = Math.round(discountFrac * 10000) / 10000;
-  const discountedPrice = discountFrac > 0 ? Math.round(price * (1 - discountFrac) * 100) / 100 : Math.round(price * 100) / 100;
+  // Store 0.00–100.00 to match batches.discount_percent NUMERIC(5,2) and rule_engine.py.
+  const discountPct = Math.round(discountFrac * 10000) / 100;
+  const discountedPrice = route === 'Donation' || route === 'Disposal'
+    ? 0
+    : (discountFrac > 0 ? Math.round(price * (1 - discountFrac) * 100) / 100 : Math.round(price * 100) / 100);
   const expectedValue = route === 'Donation' || route === 'Disposal' ? 0 : Math.round(qty * discountedPrice * 100) / 100;
   const digits = String(b.lot_id).replace(/\D/g, '') || '1000';
 
@@ -106,14 +174,14 @@ const payload = rows.map(b => {
     stock_pressure: parseFloat(b.stock_pressure) || 1.0,
     reorder_level: Number(b.reorder_level) || 15,
     unit_price_myr: price,
-    store_id: b.store_id || 'MY-KL-001',
+    store_id: storeId,
     risk_label: riskLabel,
     recommended_route: route,
     discount_percent: discountPct,
     discounted_price_myr: discountedPrice,
     expected_value_myr: expectedValue,
     channel,
-    moral_hazard_flag: false,
+    moral_hazard_flag: moralHazard,
     updated_at: new Date().toISOString(),
   };
 });
@@ -132,16 +200,25 @@ async function getExistingIds() {
 }
 
 async function main() {
-  const localIds = new Set(payload.map(p => p.batch_id));
-  const existing = await getExistingIds();
-  const stale = existing.filter(id => !localIds.has(id));
+  if (DRY_RUN) {
+    const routes = payload.reduce((acc, p) => { acc[p.recommended_route] = (acc[p.recommended_route] || 0) + 1; return acc; }, {});
+    const discounts = [...new Set(payload.map(p => p.discount_percent))].sort((a, b) => a - b);
+    console.log(`[DRY-RUN] Prepared ${payload.length} batches (prune=${PRUNE}). Routes:`, routes, 'Discounts:', discounts);
+    return;
+  }
 
-  if (stale.length) {
-    const inList = stale.map(id => `"${id}"`).join(',');
-    const del = await fetch(`${SUPABASE_URL}/rest/v1/batches?batch_id=in.(${encodeURIComponent(inList)})`, {
-      method: 'DELETE', headers,
-    });
-    console.log(del.ok ? `Removed ${stale.length} stale cloud batch(es).` : `Stale delete failed: ${del.status}`);
+  if (PRUNE) {
+    const localIds = new Set(payload.map(p => p.batch_id));
+    const existing = await getExistingIds();
+    const stale = existing.filter(id => !localIds.has(id));
+
+    if (stale.length) {
+      const inList = stale.map(id => `"${id}"`).join(',');
+      const del = await fetch(`${SUPABASE_URL}/rest/v1/batches?batch_id=in.(${encodeURIComponent(inList)})`, {
+        method: 'DELETE', headers,
+      });
+      console.log(del.ok ? `Removed ${stale.length} stale cloud batch(es).` : `Stale delete failed: ${del.status}`);
+    }
   }
 
   const res = await fetch(`${SUPABASE_URL}/rest/v1/batches`, {
