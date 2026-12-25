@@ -1,193 +1,152 @@
-# Person 4 Fixing Plan — Business Logic, Rule Engine, API & Supabase Cloud DB
+# Person 4 Fixing Plan — Post-Audit & Regression Ranking
 
-> **Scope:** Audit of all issues in **Person 4's** deliverables (`src/engine/`, `src/ingest/`, `database/`, `tests/test_rule_engine.py`, `.env`) and every cross-module integration point with **Person 0** (DOSM), **Person 2** (FastAPI `backend/`), **Person 3** (ETL CSVs), **Person 5** (OSRM Dispatch & Receivers), and **Person 6** (React Frontend & Vite Middleware).  
-> **Reference Spec:** [`docs/PEMBAGIAN_TUGAS.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/docs/PEMBAGIAN_TUGAS.md#L113-L126) · [`docs/BUSINESS_LOGIC_EXECUTION_PLAN_PERSON4.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/docs/BUSINESS_LOGIC_EXECUTION_PLAN_PERSON4.md)
+> **Last Rechecked:** 2026-12-19 (after commit `dc9409f`, `"fix bug"`)  
+> **Scope:** All **Person 4** deliverables (`src/engine/`, `src/ingest/`, `database/`, `tests/test_rule_engine.py`, `.env`) and their integration points across `backend/`, `frontend/`, and `scripts/`.  
+> **Reference Spec:** [`docs/PEMBAGIAN_TUGAS.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/docs/PEMBAGIAN_TUGAS.md)
 
----
-
-## Summary Matrix
-
-| ID | Severity | Area | Problem Summary | Correlated Files Affected |
-|---|---|---|---|---|
-| **P4-API-01** | 🔴 Critical | Env & Vite/Browser Sync | Missing `VITE_SUPABASE_URL` & `VITE_SUPABASE_ANON_KEY` silently disables Supabase in browser + Vite middleware | `.env`, `frontend/src/services/supabase.js`, `frontend/vite.config.js` |
-| **P4-DB-01** | 🔴 Critical | Schema Type Overflow | `batches.discount_percent` is `NUMERIC(5, 4)` (max `9.9999`), but `rule_engine.py` outputs `0.0–100.0` (e.g. `15.0`, `40.0`, `100.0`) | `database/schema.sql`, `src/engine/rule_engine.py`, `src/ingest/upload_batches.py`, `frontend/vite.config.js` |
-| **P4-DB-02** | 🔴 Critical | Foreign Key Mismatch | `seed_receivers.sql` uses `RCV-001`–`RCV-015`, while backend/frontend/CSV dispatch code uses `REC-01`–`REC-04` (`dispatch_log` FK fails) | `database/seed_receivers.sql`, `database/schema.sql`, `backend/routers/dispatch.py`, `frontend/vite.config.js`, `frontend/src/components/dashboard/DispatchPage.jsx`, `DispatchRouteMap.jsx`, `data/processed/receivers_list.csv` |
-| **P4-RE-01** | 🔴 Critical | FastAPI Contract Bug | `POST /api/recommend` in FastAPI omits `discount_fraction`, causing `DashboardPage.jsx` to fall back to `0.30` | `backend/routers/recommend.py`, `frontend/src/components/dashboard/DashboardPage.jsx`, `frontend/vite.config.js` |
-| **P4-API-02** | 🔴 Critical | FastAPI Env Loading | `backend/` never calls `load_dotenv()`, so FastAPI Supabase writes get empty URL/keys in local runs | `backend/main.py`, `backend/routers/transactions.py`, `backend/routers/dispatch.py`, `render.yaml`, `docker-compose.yml` |
-| **P4-API-03** | 🟠 High | Disconnected FastAPI Services | `batch_service.py` and `dashboard_service.py` only read local JSON/CSV; `v_dashboard_summary` and `receivers` table are never queried | `backend/services/batch_service.py`, `backend/services/dashboard_service.py`, `frontend/src/components/dashboard/DispatchPage.jsx` |
-| **P4-DB-04** | 🟠 High | `NOT NULL` Insert Failure | FastAPI `transactions.py` & `dispatch.py` insert into `simulation_events` without `timestamp`, violating `TIMESTAMPTZ NOT NULL` | `database/schema.sql`, `backend/routers/transactions.py`, `backend/routers/dispatch.py` |
-| **P4-RE-02** | 🟠 High | Python vs JS Rule Drift | Python `rule_engine.py` vs JS `vite.config.js` disagree on `dte < 0`, markdown tiers (`0.35/0.20` vs `0.25/0.15`), and `Donation` discount/value | `src/engine/rule_engine.py`, `frontend/vite.config.js`, `tests/test_rule_engine.py` |
-| **P4-RE-03** | 🟠 High | Positional CSV Merge Bug | `upload_batches.py` merges `lots_routed.csv` & `canonical_batch_table.csv` by row index instead of `lot_id == batch_id` | `src/ingest/upload_batches.py`, `src/engine/evaluate_inventory.py`, `src/engine/rule_engine.py` |
-| **P4-DB-03** | 🟡 Medium | Enum/Status Drift | `dispatch_log.status` and `simulation_events.event_type` values differ across SQL comments, Python, JS, and `database/README.md` | `database/schema.sql`, `database/README.md`, `backend/routers/dispatch.py`, `backend/routers/transactions.py`, `frontend/vite.config.js`, `src/ingest/upload_batches.py` |
-| **P4-DB-05** | 🟡 Medium | Docs & Project Ref Drift | Docs hardcode old Supabase project `sccsbjlmpxjligwckqpp` and wrong `receivers` column names, while `.env` points to `ixkmbmequacygqodlugu` | `.env`, `database/README.md`, `docs/PEMBAGIAN_TUGAS.md`, `docs/BUSINESS_LOGIC_EXECUTION_PLAN_PERSON4.md` |
-| **P4-RE-04** | 🟡 Medium | Missing DOSM Integration | `rule_engine.py` does not read DOSM PriceCatcher MYR market prices (`item.parquet` missing; `market_price_myr` always `NULL`) | `src/engine/rule_engine.py`, `src/ingest/upload_batches.py`, `data/processed/11_pricecatcher_cleaned.csv` |
-| **P4-ING-01** | 🟡 Medium | Incomplete Ingestion & Duplicate Seeder | No loader for `dispatch_log` / `cluster_results`; `scripts/seed_supabase_batches.js` uses naive DTE heuristic instead of `rule_engine.py` | `src/ingest/upload_batches.py`, `scripts/seed_supabase_batches.js` |
-| **P4-RE-05** | 🔵 Phase 2 | Upgrade Scope Pending | ReFED 10-destination surplus pathways (animal feed, compost, B2B wholesale) not yet in `rule_engine.py` | `src/engine/rule_engine.py`, `docs/PEMBAGIAN_TUGAS.md` |
+Issues below are ranked strictly by **importance / severity** (from #1 Critical Regression down to #8 Phase 2 Upgrade).
 
 ---
 
-## Detailed Problems & Correlated Fixes
+## Priority Ranking Summary
 
-### 1. Environment & Supabase Connectivity
-
-#### P4-API-01 · Missing `VITE_*` Env Vars Silently Disables Supabase in Browser & Vite Middleware
-* **Where:**
-  * [`frontend/src/services/supabase.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/src/services/supabase.js#L4-L9) reads `import.meta.env.VITE_SUPABASE_URL` and `import.meta.env.VITE_SUPABASE_ANON_KEY`.
-  * [`frontend/vite.config.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/vite.config.js#L366-L367) reads `getEnvKey('VITE_SUPABASE_URL')` and `getEnvKey('SUPABASE_SERVICE_ROLE_KEY')`.
-  * Root [`.env`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/.env#L9-L31) defines `SUPABASE_URL`, `SUPABASE_ANON_KEY`, `SUPABASE_SERVICE_ROLE_KEY`, `NEXT_PUBLIC_SUPABASE_URL`, and `NEXT_PUBLIC_SUPABASE_ANON_KEY` — **no `VITE_SUPABASE_URL` or `VITE_SUPABASE_ANON_KEY`**, and no `frontend/.env` exists.
-* **Impact on other code:**
-  * Because Vite runs with root `frontend/`, `import.meta.env.VITE_SUPABASE_*` is `undefined`, so `supabase` is `null`. [`DashboardPage.jsx`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/src/components/dashboard/DashboardPage.jsx#L37-L64) skips Supabase and always falls back to `/api/batches`.
-  * In `vite.config.js`, `SUPABASE_URL` resolves to `''`, so [`syncToSupabase()`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/vite.config.js#L440-L475), `POST /api/transactions` (line 762), `POST /api/dispatch` (line 996), and `GET /api/forecast/products` (line 1061) all skip Supabase silently.
-* **Correlated Fix:**
-  1. Add `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` to root `.env` and [`.env.example`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/.env.example) (replacing unused `NEXT_PUBLIC_*` placeholders or keeping both if needed).
-  2. In [`frontend/vite.config.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/vite.config.js#L1359-L1361), set `envDir: '..'` inside `defineConfig(...)` so Vite loads root `.env` into `import.meta.env.VITE_*` automatically without duplicating `.env` into `frontend/`.
-  3. Update `getEnvKey` usage in `vite.config.js` line 366 to `getEnvKey('VITE_SUPABASE_URL') || getEnvKey('SUPABASE_URL')`.
-  4. Ensure production hosting (Vercel) also sets `VITE_SUPABASE_URL` and `VITE_SUPABASE_ANON_KEY` in project environment settings.
+| Rank | ID | Status | Priority | Area | Problem Summary | Affected Files |
+|---|---|---|---|---|---|---|
+| **1** | **P4-REG-01** | ✅ Fixed | 🔴 Critical | Data Integrity / Schema | **`discount_percent` scale split (`0–1` fraction vs `0–100` percentage)** re-introduced by `dc9409f` | `backend/services/batch_service.py`, `frontend/vite.config.js`, `scripts/seed_supabase_batches.js`, `database/schema.sql`, `src/ingest/upload_batches.py`, `backend/routers/recommend.py` |
+| **2** | **P4-REG-02** | ✅ Fixed | 🔴 Critical | Data Loss / Rule Bypass | **`seed_supabase_batches.js` deletes ~931 of 990 Supabase batches** and uses naive DTE-only rules | `scripts/seed_supabase_batches.js`, `data/processed/inventory_master.json`, `src/engine/rule_engine.py`, `src/ingest/upload_batches.py` |
+| **3** | **P4-SYNC-01** | ✅ Fixed | 🟠 High | Local vs Cloud Sync | **`update_batch` / `delete_batch` only mutate 59-row `inventory_master.json`**, ignoring 990-row `lots_routed` IDs & `inventory_master.csv` | `backend/services/batch_service.py`, `data/processed/inventory_master.json`, `data/processed/inventory_master.csv` |
+| **4** | **P4-SYNC-02** | ✅ Fixed | 🟠 High | Demo Dates / Dispatch | **`lots_routed.csv` holds expired `2026-10-31` dates**, while `refresh_demo_dates.js` only updates `inventory_master` (expired lots trigger HTTP `409` on dispatch) | `data/processed/lots_routed.csv`, `scripts/refresh_demo_dates.js`, `backend/routers/dispatch.py`, `src/ingest/upload_batches.py` |
+| **5** | **P4-ING-01** | ✅ Fixed | 🟡 Medium | Bulk Ingestion & Defaults | **No bulk loader for `dispatch_log` / `cluster_results`**; live dispatch hardcodes `MY-KL-001` and falls back to `REC-01` | `src/ingest/upload_batches.py`, `backend/routers/dispatch.py`, `database/schema.sql` |
+| **6** | **P4-RE-04** | ✅ Code Ready *(needs `item` map)* | 🟡 Medium | DOSM PriceCatcher | **Missing DOSM MYR market reference price lookup** (`market_price_myr` always `None` in `upload_batches.py`) | `src/engine/dosm_lookup.py`, `src/ingest/upload_batches.py`, `src/engine/rule_engine.py` |
+| **7** | **P4-DB-05** | ✅ Fixed | 🟡 Medium | Documentation Drift | **`database/README.md` is stale** (wrong Supabase ref, old `receivers` column names, missing tables/routes, broken local `d:/hahaha/...` paths) | `database/README.md` |
+| **8** | **P4-RE-05** | ⏳ Pending | 🔵 Phase 2 | Upgrade Scope | **ReFED 10-destination surplus pathways** not yet implemented in `rule_engine.py` | `src/engine/rule_engine.py`, `docs/PEMBAGIAN_TUGAS.md` |
 
 ---
 
-#### P4-API-02 · FastAPI `backend/` Never Loads `.env` & Has Env Key Name Mismatch
-* **Where:**
-  * [`backend/routers/transactions.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/routers/transactions.py#L16-L17) and [`backend/routers/dispatch.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/routers/dispatch.py#L189-L190) call `os.getenv(...)` without `load_dotenv()`.
-  * [`render.yaml`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/render.yaml#L11-L13) and [`docker-compose.yml`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/docker-compose.yml#L13-L14) pass `SUPABASE_KEY`, whereas `.env` and [`upload_batches.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/ingest/upload_batches.py#L349-L355) use `SUPABASE_SERVICE_ROLE_KEY`.
-* **Correlated Fix:**
-  1. Create a shared `backend/config.py` that calls `dotenv.load_dotenv()` once on startup and resolves:
-     * `SUPABASE_URL`: `SUPABASE_URL` → `VITE_SUPABASE_URL`
-     * `SUPABASE_SERVICE_KEY`: `SUPABASE_SERVICE_ROLE_KEY` → `SUPABASE_KEY` → `SUPABASE_ANON_KEY` → `VITE_SUPABASE_ANON_KEY`
-  2. Import `backend/config.py` in `backend/main.py`, `transactions.py`, `dispatch.py`, `batch_service.py`, and `dashboard_service.py`.
+## Detailed Issues & Recommended Fixes (Ranked)
+
+### Rank 1 · P4-REG-01 (🔴 Critical) — `discount_percent` Unit Split (`0–1` Fraction vs `0–100` Percentage)
+
+* **What broke:** In commit `dc9409f`, three Supabase sync writers were changed to send **`0.0000–1.0000` fractions** (`0.15`, `0.25`, `1.0`) under the assumption that `batches.discount_percent` is `NUMERIC(5, 4)`:
+  * [`backend/services/batch_service.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/services/batch_service.py#L77-L89) (`_row_to_supabase`: `discount_pct = round(discount_frac, 4)`)
+  * [`frontend/vite.config.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/vite.config.js#L434-L437) (`rowToSupabase`: `parseFloat(discountFraction.toFixed(4))`)
+  * [`scripts/seed_supabase_batches.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/scripts/seed_supabase_batches.js#L88) (`Math.round(discountFrac * 10000) / 10000`)
+* **Conflict with the rest of Person 4:**
+  * [`database/schema.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/schema.sql#L57) and [`database/migrate_person4_critical.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/migrate_person4_critical.sql#L12-L16) define `discount_percent NUMERIC(5, 2) DEFAULT 0.00`.
+  * [`data/processed/lots_routed.csv`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/data/processed/lots_routed.csv) (`[15.0, 25.0, 100.0]`), [`src/ingest/upload_batches.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/ingest/upload_batches.py#L151), [`backend/routers/recommend.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/routers/recommend.py#L56), and `/api/recommend` in [`frontend/vite.config.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/vite.config.js#L1465) all output **`0–100`** percentages.
+* **Why it is #1:** Both pipelines write into the exact same `batches.discount_percent` column with incompatible scales (`100.0` vs `1.0` for 100% donation). On a `NUMERIC(5, 2)` DB, synced batches appear as `1%` or `0.25%`; on an unmigrated `NUMERIC(5, 4)` DB, `upload_batches.py` fails with numeric overflow.
+* **Fix:**
+  1. Ensure [`database/migrate_person4_critical.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/migrate_person4_critical.sql) (`NUMERIC(5, 2)`) is applied in the live Supabase project.
+  2. Standardize all writers (`_row_to_supabase` in `batch_service.py`, `rowToSupabase` in `vite.config.js`, and `seed_supabase_batches.js`) to send `0.00–100.00` (`round(discount_frac * 100.0, 2)`), matching `rule_engine.py` and `upload_batches.py`.
 
 ---
 
-#### P4-API-03 · FastAPI `batch_service.py`, `dashboard_service.py`, and `DispatchPage.jsx` Bypass Supabase
-* **Where:**
-  * [`backend/services/batch_service.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/services/batch_service.py#L225-L473): `get_batches()`, `get_batch_by_id()`, `save_batch_to_csv()`, `update_batch()`, and `delete_batch()` only read/write `data/processed/inventory_master.json` & `.csv`. Note that [`vercel.json`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/vercel.json#L5-L9) routes `/api/:path*` to FastAPI in production, meaning deployed CRUD mutations never reach Supabase.
-  * [`backend/services/dashboard_service.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/services/dashboard_service.py#L10-L59): ignores [`v_dashboard_summary`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/schema.sql#L200-L229) and computes hardcoded `at_risk_qty * 0.85` / `0.15` from local JSON/CSV.
-  * [`frontend/src/components/dashboard/DispatchPage.jsx`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/src/components/dashboard/DispatchPage.jsx#L11-L75): uses hardcoded `DEFAULT_RECEIVERS` instead of querying Supabase `receivers`.
-* **Correlated Fix:**
-  1. Add a Supabase REST helper (matching [`forecast_service.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/forecasting/forecast_service.py#L118-L135)) in `batch_service.py` so `POST`/`PATCH`/`DELETE` sync to Supabase `batches` (with local JSON/CSV fallback) and `GET /api/batches` prefers Supabase when configured.
-  2. Update `dashboard_service.py` (`GET /api/dashboard/summary`) to query `GET /rest/v1/v_dashboard_summary?select=*` from Supabase first and enrich with local fallback only when Supabase is unreachable.
-  3. Add `GET /api/receivers` in `backend/routers/dispatch.py` (reading from Supabase `receivers` with fallback to `RECEIVERS`) and fetch it from `DispatchPage.jsx` / `DispatchRouteMap.jsx`.
+### Rank 2 · P4-REG-02 (🔴 Critical) — `seed_supabase_batches.js` Wipes 990-Row `batches` Table & Bypasses Rule Engine
+
+* **What broke:**
+  * [`scripts/seed_supabase_batches.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/scripts/seed_supabase_batches.js#L135-L143) loads [`data/processed/inventory_master.json`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/data/processed/inventory_master.json) (**59 rows**) and executes a `DELETE` in Supabase for every `batch_id` not present in those 59 rows (`stale = existing.filter(id => !localIds.has(id))`). Running it deletes ~931 of the 990 batches uploaded by `upload_batches.py`.
+  * It also assigns `recommended_route`, `risk_label`, and `discount_percent` using a simplified DTE-only `if/else`, ignoring [`src/engine/rule_engine.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/engine/rule_engine.py) (ML early-warning override and 30% donation quota cap).
+* **Fix:**
+  1. Remove the destructive `DELETE` of rows outside `inventory_master.json` (or gate it behind an explicit `--prune` flag).
+  2. Route seeded records through `rule_engine.py` / `/api/recommend` (or use `src/ingest/upload_batches.py` as the single canonical bulk uploader for `batches`).
 
 ---
 
-### 2. PostgreSQL Schema & Seed Data Alignment (`database/`)
+### Rank 3 · P4-SYNC-01 (🟠 High) — 59-Row Local JSON vs 990-Row Supabase CRUD Mismatch
 
-#### P4-DB-01 · `batches.discount_percent NUMERIC(5, 4)` Overflows on `rule_engine.py` Values
-* **Where:**
-  * [`database/schema.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/schema.sql#L57): `discount_percent NUMERIC(5, 4) DEFAULT 0.0000` (maximum storable value is `9.9999`).
-  * [`src/engine/rule_engine.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/engine/rule_engine.py#L256-L257): returns `discount_percent` as `0.0–100.0` (e.g. `15.0`, `25.0`, `40.0`, `50.0`, `100.0`) and `discount_fraction` as `0.0–1.0`.
-  * [`src/ingest/upload_batches.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/ingest/upload_batches.py#L150) reads `lots_routed.csv` and sends `discount_percent` (`15.0`, `25.0`, `100.0`) straight to Supabase — which fails `NUMERIC(5, 4)` with PostgreSQL `numeric field overflow`!
-  * [`frontend/vite.config.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/vite.config.js#L387-L431) (`rowToSupabase`) stores a fraction (`0.20`, `0.35`), whereas `/api/recommend` (line 1326) returns `0–100`.
-  * [`src/engine/evaluate_inventory.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/engine/evaluate_inventory.py#L18) docstring still claims `0.0–1.0`.
-* **Correlated Fix:**
-  1. Alter [`database/schema.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/schema.sql#L57) (and run migration SQL in Supabase):
-     ```sql
-     ALTER TABLE public.batches
-       ALTER COLUMN discount_percent TYPE NUMERIC(5, 2);
-     ```
-     Store `discount_percent` consistently as **`0.00–100.00`** everywhere (`rule_engine.py`, `lots_routed.csv`, `upload_batches.py`, `vite.config.js`, and Supabase `batches`).
-  2. Update `rowToSupabase()` in [`frontend/vite.config.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/vite.config.js#L390-L431) to store `discount_percent` in `0–100` (`15`, `25`, `40`, `100`) instead of `0.20` / `0.35`.
-  3. Fix the stale docstring in `evaluate_inventory.py` line 18 to `0.0–100.0`.
+* **Where:** [`backend/services/batch_service.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/services/batch_service.py#L518-L608) (`update_batch`, `delete_batch`)
+* **Problem:** `update_batch()` and `delete_batch()` look up batches only in `data/processed/inventory_master.json` (**59 rows**). If a batch exists in Supabase (`batches` from the 990-row `lots_routed.csv` upload) but is absent from `inventory_master.json`, both functions return `None` locally instead of updating/deleting Supabase. Additionally, neither function updates `inventory_master.csv`.
+* **Fix:** Fall back to Supabase `PATCH` / `DELETE` (and read from `lots_routed.csv` or Supabase when missing in `inventory_master.json`), and keep `inventory_master.csv` in sync or deprecate duplicate CSV writes.
 
 ---
 
-#### P4-DB-02 · `receivers` ID & Schema Mismatch (`RCV-001..015` vs `REC-01..04`) Breaks `dispatch_log` FK
-* **Where:**
-  * [`database/seed_receivers.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/seed_receivers.sql#L19-L158) seeds 15 rows with IDs `RCV-001`–`RCV-015` and has no `cold_storage` column.
-  * [`backend/routers/dispatch.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/routers/dispatch.py#L27-L72), [`frontend/vite.config.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/vite.config.js#L844-L849), [`DispatchPage.jsx`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/src/components/dashboard/DispatchPage.jsx#L11), [`DispatchRouteMap.jsx`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/src/components/dashboard/DispatchRouteMap.jsx#L41-L78), and [`data/processed/receivers_list.csv`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/data/processed/receivers_list.csv) all use `REC-01`–`REC-04` (and `REC-01`–`REC-20` in CSV) with `cold_storage` boolean and `contact`.
-  * [`database/schema.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/schema.sql#L153-L155) enforces `dispatch_log.receiver_id REFERENCES public.receivers(receiver_id) ON DELETE RESTRICT`. Posting `REC-01` from `dispatch.py` or `vite.config.js` fails the FK check.
-* **Correlated Fix:**
-  1. Add `cold_storage BOOLEAN DEFAULT FALSE` and `contact VARCHAR(64)` to `public.receivers` in [`database/schema.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/schema.sql#L117-L137).
-  2. Update [`database/seed_receivers.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/seed_receivers.sql) to seed all 20 receivers from `data/processed/receivers_list.csv` using canonical IDs **`REC-01`–`REC-20`**, ensuring `REC-01`–`REC-04` match the exact names, coordinates, `cold_storage`, and `accepted_categories` used by Person 5 (`dispatch.py` & `DispatchRouteMap.jsx`).
+### Rank 4 · P4-SYNC-02 (🟠 High) — Stale `2026-10-31` Dates in `lots_routed.csv` Trigger Dispatch `409`
+
+* **Where:** [`data/processed/lots_routed.csv`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/data/processed/lots_routed.csv), [`scripts/refresh_demo_dates.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/scripts/refresh_demo_dates.js), [`backend/routers/dispatch.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/routers/dispatch.py#L204-L215)
+* **Problem:** `refresh_demo_dates.js` only shifts expiry dates inside `inventory_master.json` and `inventory_master.csv`. Meanwhile, `lots_routed.csv` (990 rows, uploaded by `upload_batches.py`) still carries `expiry_date = 2026-10-31`. Because `get_dispatch_route()` blocks expired batches (`expiry_date < today`) with HTTP `409`, any unrefreshed batches in Supabase are treated as expired and blocked from donation dispatch.
+* **Fix:** Decide one canonical demo-date strategy — either run `evaluate_inventory.py` + `upload_batches.py` after refreshing canonical dates, or extend demo date refreshing to the routed/uploaded batch dataset consistently.
 
 ---
 
-#### P4-DB-03 & P4-DB-04 · `simulation_events.timestamp` Omitted & Event/Status Enums Drift
-* **Where:**
-  * [`database/schema.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/schema.sql#L99): `timestamp TIMESTAMPTZ NOT NULL` has no `DEFAULT NOW()`.
-  * [`backend/routers/transactions.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/routers/transactions.py#L53-L69) and [`backend/routers/dispatch.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/routers/dispatch.py#L206-L218) omit `timestamp` when POSTing to `simulation_events`.
-  * `dispatch_log.status`: `schema.sql` comments `'SCHEDULED' | 'IN_TRANSIT' | 'DELIVERED' | 'CANCELLED'`, whereas `dispatch.py` (line 185) and `vite.config.js` (line 976) insert `'dispatched'`.
-  * `simulation_events.event_type`: `schema.sql` lists `'received' | 'active_fefo' | 'markdown' | 'dispatched' | 'wasted'`, `upload_batches.py` (line 226) adds `'sale'`, and `database/README.md` (line 190) lists `'sale', 'donation', 'markdown', 'audit'`.
-* **Correlated Fix:**
-  1. In `schema.sql`, set `timestamp TIMESTAMPTZ NOT NULL DEFAULT NOW()` on `simulation_events`, and explicitly include `timestamp` (UTC ISO-8601) in `transactions.py` and `dispatch.py`.
-  2. Standardize `dispatch_log.status` (e.g., accept `'DISPATCHED'` / `'SCHEDULED'` / `'IN_TRANSIT'` / `'DELIVERED'` / `'CANCELLED'` or update `dispatch.py` & `vite.config.js` to `'SCHEDULED'` / `'DELIVERED'`) and unify `simulation_events.event_type` across `schema.sql`, `upload_batches.py`, `transactions.py`, and `database/README.md`.
+### Rank 5 · P4-ING-01 (🟡 Medium) — Missing `dispatch_log` / `cluster_results` Loader & Dispatch Fallback Defaults
+
+* **Where:** [`src/ingest/upload_batches.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/ingest/upload_batches.py), [`backend/routers/dispatch.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/routers/dispatch.py#L266-L325)
+* **Problem:**
+  * `upload_batches.py` only uploads `batches` and `simulation_events`; `dispatch_log` and `cluster_results` have no bulk ingestion path.
+  * `log_dispatch()` hardcodes `"store_id": "MY-KL-001"` and defaults omitted `"receiver_id"` to `"REC-01"`, while storing `"status": "dispatched"` (SQL schema comments document `'SCHEDULED' | 'IN_TRANSIT' | 'DELIVERED' | 'CANCELLED'`).
+* **Fix:** Add optional `--dispatch-log` / `--clusters` ingestion support in `upload_batches.py`, validate/require `receiver_id` cleanly, and standardize `dispatch_log.status` enum comments across SQL and API handlers.
 
 ---
 
-#### P4-DB-05 · Documentation & Supabase Project Reference Drift
-* **Where:**
-  * [`database/README.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/README.md#L12-L14), [`docs/PEMBAGIAN_TUGAS.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/docs/PEMBAGIAN_TUGAS.md#L123), and [`docs/BUSINESS_LOGIC_EXECUTION_PLAN_PERSON4.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/docs/BUSINESS_LOGIC_EXECUTION_PLAN_PERSON4.md) reference `sccsbjlmpxjligwckqpp.supabase.co`, whereas [`.env`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/.env#L9) points to `ixkmbmequacygqodlugu.supabase.co`.
-  * `database/README.md` lines 182–184 also list non-existent columns (`latitude`, `longitude`, `daily_capacity_kg`, `contact_phone`) instead of `schema.sql`'s `lat`, `lng`, `capacity`, `accepted_categories`.
-* **Correlated Fix:** Update `database/README.md` to match `schema.sql` column names, remove hardcoded keys/project URLs in favor of `.env` variable names, and verify the active project (`ixkmbmequacygqodlugu`) has `schema.sql`, the `NUMERIC(5, 2)` fix, `seed_receivers.sql`, and `upload_batches.py` applied.
+### Rank 6 · P4-RE-04 (🟡 Medium) — Missing DOSM PriceCatcher MYR Reference Lookup
+
+* **Where:** [`src/ingest/upload_batches.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/ingest/upload_batches.py#L161), [`src/engine/rule_engine.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/engine/rule_engine.py#L93-L100)
+* **Problem:** `upload_batches.py` sets `"market_price_myr": None`, and `assign_route()` does not yet accept or benchmark against DOSM PriceCatcher MYR commodity prices (`item.parquet` mapping is missing).
+* **Fix:** Add DOSM item mapping + median MYR price lookup helper (with graceful fallback when absent) and populate `market_price_myr` in `upload_batches.py`.
 
 ---
 
-### 3. Rule Engine & Cross-Stack Parity (`src/engine/`)
+### Rank 7 · P4-DB-05 (🟡 Medium) — `database/README.md` Documentation Drift
 
-#### P4-RE-01 · FastAPI `POST /api/recommend` Missing `discount_fraction` & Wrong Quota Default
-* **Where:**
-  * [`backend/routers/recommend.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/backend/routers/recommend.py#L24-L49) returns `discount_percent` (`0–100`) without `discount_fraction` (`0–1`), and defaults `total_surplus_volume` to `100.0` (forcing the 30% cap even on single-lot calls where caller omitted store totals).
-  * [`frontend/src/components/dashboard/DashboardPage.jsx`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/src/components/dashboard/DashboardPage.jsx#L168) reads `ruleDecision?.discount_fraction ?? 0.30`.
-* **Correlated Fix:**
-  1. Add `"discount_fraction": decision.get("discount_fraction")` to `recommend_action()`'s return dict in `backend/routers/recommend.py`.
-  2. Change `total_surplus_volume` default in `recommend.py` line 28 from `100.0` to `0.0` (matching `assign_route()`'s optional quota semantics and [`InventoryFefoRiskPage.jsx`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/src/components/dashboard/InventoryFefoRiskPage.jsx#L413)).
-
----
-
-#### P4-RE-02 · Python `rule_engine.py` vs JS `vite.config.js` Behavior Divergence
-* **Where:**
-  1. **Expired stock (`dte < 0`):** [`vite.config.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/vite.config.js#L1286-L1289) routes `dte < 0` to `recommended_route: "Disposal"`, `channel: "waste_compost"`, `discount_percent: 0`. Python [`rule_engine.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/engine/rule_engine.py#L111) clamps `dte = max(int(days_to_expiry), 0)`, routing already-expired food to `"Donation"`. *(Note: [`tests/test_rule_engine.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/tests/test_rule_engine.py#L431-L444) currently asserts `dte in [-1, -5]` routes to `Donation` or `Dynamic Markdown`.)*
-  2. **Markdown tiers in `rowToSupabase()`:** [`vite.config.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/vite.config.js#L399) uses `0.35` (`dte <= 2`) and `0.20` (`dte == 3`), disagreeing with `MARKDOWN_TIERS = {3: 0.15, 2: 0.25, 1: 0.40}` in `rule_engine.py`.
-  3. **Donation preview fields:** `vite.config.js` `/api/recommend` (lines 1320–1329) returns the 40% markdown preview in `discount_percent` / `discounted_price_myr` / `expected_value_myr` even when `recommended_route === 'Donation'`, whereas Python returns `100.0` / `0.0` / `0.0`.
-* **Correlated Fix:**
-  1. Decide & lock one canonical policy for `dte < 0`: route expired food to `"Disposal"` (`channel="waste_compost"`, `discount=0.0`, `expected_value=0.0`) in both `rule_engine.py` and `vite.config.js` (and update `TestDefensiveFallback` in `tests/test_rule_engine.py` + `upload_batches.py` `validate_batches()` allowed routes to include `"Disposal"`).
-  2. Align `rowToSupabase()` in `vite.config.js` to `MARKDOWN_TIERS` (`1 -> 40%`, `2 -> 25%`, `3 -> 15%`).
-  3. Add optional `markdown_preview: { discount_percent, discounted_price_myr, expected_value_myr }` in both `recommend.py` and `vite.config.js` so `discount_percent` / `expected_value_myr` stay truthful (`100%` / `0.0` for `Donation`) while [`InventoryFefoRiskPage.jsx`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/frontend/src/components/dashboard/InventoryFefoRiskPage.jsx#L1754-L1777) still renders the alternative markdown card accurately.
+* **Where:** [`database/README.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/README.md#L11-L14), [`database/README.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/README.md#L163-L213)
+* **Problem:**
+  * References `sccsbjlmpxjligwckqpp.supabase.co` instead of `.env` configuration.
+  * Lists inaccurate `receivers` column names (`latitude`, `longitude`, `daily_capacity_kg`, `contact_phone`) instead of `schema.sql`'s columns (`lat`, `lng`, `capacity`, `cold_storage`, `contact`, `accepted_categories`).
+  * Omits `dispatch_log`, `cluster_results`, and the `Disposal` route, still mentions the 60+ batch JS seeder, and links to broken `file:///d:/hahaha/food-cleaning-ait201/...` paths.
+* **Fix:** Rewrite Section 1, Section 4, and Section 6 of `database/README.md` to match `database/schema.sql`, `seed_receivers.sql`, and `upload_batches.py`.
 
 ---
 
-#### P4-RE-03 · `upload_batches.py` Positional Merge Risk & `evaluate_lot_dataframe()` Missing-Column Guard
-* **Where:**
-  * [`src/ingest/upload_batches.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/ingest/upload_batches.py#L95-L103) merges `canonical_batch_table.csv` onto `lots_routed.csv` by **positional index** (`reset_index(drop=True)` + `lots[col] = can[col]`) instead of joining on `lot_id == batch_id`.
-  * Meanwhile [`src/engine/evaluate_inventory.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/engine/evaluate_inventory.py#L56-L57) defaults `--input` to `inventory_master.csv` (~60 rows) when it exists, vs 990 rows in `canonical_batch_table.csv`. Re-running `evaluate_inventory.py` then `upload_batches.py` would silently assign wrong `product_id`, `risk_label`, `demand_forecast_3d`, and `waste_risk_score` values!
-  * [`src/engine/rule_engine.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/engine/rule_engine.py#L318) runs `.groupby("store_id")` without checking if `store_id` exists in `result_df`.
-* **Correlated Fix:**
-  1. In `upload_batches.py` (`transform_batches`), replace positional assignment with `lots.merge(can, left_on="lot_id", right_on="batch_id", how="left")` and fill defaults for unmatched IDs.
-  2. In `rule_engine.py` (`evaluate_lot_dataframe`), default `result_df["store_id"] = "MY-KL-001"` if `"store_id"` is absent before `groupby("store_id")`.
+### Rank 8 · P4-RE-05 (🔵 Phase 2) — ReFED 10-Destination Pathways
+
+* **Where:** [`src/engine/rule_engine.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/engine/rule_engine.py), [`docs/PEMBAGIAN_TUGAS.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/docs/PEMBAGIAN_TUGAS.md)
+* **Problem:** `rule_engine.py` implements the 4 Base routes (`Disposal`, `Normal Sale`, `Dynamic Markdown`, `Donation`). Phase 2 expansion to ReFED 10-destination surplus pathways (e.g., `Animal Feed`, `Composting`, `B2B Wholesale`, `Upcycling`) is not yet implemented.
+* **Fix:** Add an optional Phase 2 mode/helper in `rule_engine.py` without breaking the existing 4-route tests.
 
 ---
 
-#### P4-RE-04 · Missing DOSM PriceCatcher MYR Reference Lookup
-* **Where:**
-  * [`docs/PEMBAGIAN_TUGAS.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/docs/PEMBAGIAN_TUGAS.md#L115) requires reading MYR commodity reference prices from Person 0's DOSM files.
-  * [`data/processed/11_pricecatcher_cleaned.csv`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/data/processed/11_pricecatcher_cleaned.csv) exists (`date`, `premise_code`, `item_code`, `price`), but `item.parquet` (mapping `item_code` to item names/units) is missing from `data/`.
-  * `assign_route()` has no `market_price_myr` input, and [`upload_batches.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/ingest/upload_batches.py#L160) hardcodes `"market_price_myr": None`.
-* **Correlated Fix:**
-  1. Coordinate with Person 0 to add `item.parquet` (or a curated `product_to_dosm_item.json` mapping) in `data/`.
-  2. Add a lookup helper (e.g., `src/engine/dosm_lookup.py`) computing median MYR price per item from `11_pricecatcher_cleaned.parquet`, pass optional `market_price_myr` into `assign_route()` to cap/benchmark retail markdowns, and populate `market_price_myr` in `upload_batches.py`.
+## Baseline Already Fixed & Latest Verification Snapshot
+
+* **Already resolved before `dc9409f`:**
+  * `vite.config.js` `envDir: '..'` and `backend/config.py` `.env` loading.
+  * `database/seed_receivers.sql` aligned to `REC-01`–`REC-20` with `cold_storage` and `contact`.
+  * `backend/routers/recommend.py` includes `discount_fraction`, `markdown_preview`, and `total_surplus_volume = 0.0` default.
+  * `upload_batches.py` merges `canonical_batch_table.csv` by key (`lot_id == batch_id`), and `rule_engine.py` handles `Disposal` (`dte < 0`), `Option B` ML early-warning overrides, and missing `store_id` guard.
+  * `backend/routers/dispatch.py` & `transactions.py` supply `timestamp` for `simulation_events`, and `dispatch.py` / `dashboard_service.py` connect to Supabase.
+* **Checks verified on 2026-12-19 (after Ranks 1–4):**
+  * `pytest -q`: **61 passed** (`15.61s`)
+  * `node --check frontend/vite.config.js` & `node --check scripts/seed_supabase_batches.js`: **exited 0**
+  * `node scripts/seed_supabase_batches.js --dry-run`: **passed** (`59` batches, `prune=false`, `Discounts: [ 0, 15, 25, 100 ]`)
+  * `python src/ingest/upload_batches.py --dry-run --refresh-dates`: **passed** (`990` batches with `expiry_date` shifted relative to `2026-12-19` — `Dynamic Markdown: 907`, `Donation: 83`, `discounts: [15.0, 25.0, 100.0]`; `2,644` `simulation_events`)
+  * *Not verified in offline sandbox:* Live Supabase cloud data/schema state and Playwright E2E tests against live servers.
 
 ---
 
-#### P4-ING-01 · Incomplete Table Loaders & Conflicting JS Seeder
-* **Where:**
-  * [`src/ingest/upload_batches.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/ingest/upload_batches.py) only uploads `batches` and `simulation_events` (not `dispatch_log` from `data/processed/dispatch_log.csv` or `cluster_results`).
-  * [`scripts/seed_supabase_batches.js`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/scripts/seed_supabase_batches.js#L50-L72) seeds `inventory_master.json` using a hardcoded DTE heuristic instead of `rule_engine.py` / `lots_routed.csv` or Person 1's XGBoost risk predictions.
-* **Correlated Fix:**
-  1. Add optional `--dispatch-log` / `--clusters` flags to `upload_batches.py` (with `on_conflict="dispatch_id"`).
-  2. Update `scripts/seed_supabase_batches.js` to call `/api/recommend` (or read pre-scored `lots_routed.csv` / ML risk from `/api/batches`) instead of overwriting Supabase with a simplistic DTE heuristic.
+## Manual Steps Checklist (For You)
 
----
+Run these outside the sandbox when ready to sync and verify live Supabase:
 
-#### P4-RE-05 · Phase 2 Upgrade: ReFED 10-Destination Pathways (Goal 6 Full)
-* **Where:** [`docs/PEMBAGIAN_TUGAS.md`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/docs/PEMBAGIAN_TUGAS.md#L57) assigns Person 4 the Phase 2 expansion from 3 Base routes to ReFED 10-destination routing (e.g., Donations, Upcycling, Animal Feed, Composting, Anaerobic Digestion, B2B Wholesale).
-* **Correlated Fix:** Extend `src/engine/rule_engine.py` with a Phase 2 mode/helper (e.g., `include_refed_pathways: bool = False`) that maps non-human-edible or category-specific overflow (produce/bakery → `Animal Feed` / `Composting`, bulk safe surplus → `B2B Wholesale`) without breaking the Base 3-route API or `tests/test_rule_engine.py`.
+- [ ] **1. (Only if unsure / DB was reset) Verify `batches.discount_percent` is `NUMERIC(5, 2)` in Supabase SQL Editor:**
+  ```sql
+  SELECT data_type, numeric_precision, numeric_scale
+  FROM information_schema.columns
+  WHERE table_schema = 'public'
+    AND table_name = 'batches'
+    AND column_name = 'discount_percent';
+  ```
+  *Expected:* `numeric | 5 | 2`. *(If it shows `5 | 4`, run [`database/migrate_person4_critical.sql`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/database/migrate_person4_critical.sql) first.)*
 
----
+- [ ] **2. Re-upload all 990 batches + fresh demo dates to Supabase:**
+  ```powershell
+  python src/ingest/upload_batches.py --refresh-dates
+  ```
+  *(Overwrites old `0.15` / `0.25` / `1.00` discounts with `15.0` / `25.0` / `100.0` and shifts `expiry_date` relative to today so dispatch isn't blocked by HTTP `409`.)*
 
-## Recommended Fix Execution Order
+- [ ] **3. Do NOT run `node scripts/seed_supabase_batches.js --prune`** unless you intentionally want to delete the 990-row dataset and keep only the 59-row `inventory_master.json` snapshot.
 
-1. **Fix Env & Vite Config (`P4-API-01`, `P4-API-02`)** — gets live Supabase reads/writes working immediately in local Vite dev, Vite middleware, and FastAPI.
-2. **Fix Schema & Receiver IDs (`P4-DB-01`, `P4-DB-02`, `P4-DB-04`, `P4-DB-03`)** — prevents `numeric field overflow`, FK violations on `dispatch_log`, and `NOT NULL` errors on `simulation_events`.
-3. **Unify Rule Engine Contract (`P4-RE-01`, `P4-RE-02`, `P4-RE-03`)** — aligns FastAPI `/api/recommend`, Vite `/api/recommend`, `rule_engine.py`, `upload_batches.py`, and `tests/test_rule_engine.py`.
-4. **Connect Remaining FastAPI & Frontend Endpoints (`P4-API-03`)** — wires `batch_service.py`, `dashboard_service.py` (`v_dashboard_summary`), and `receivers` to live Supabase.
-5. **Complete DOSM Lookup, Ingestion & Phase 2 (`P4-RE-04`, `P4-ING-01`, `P4-RE-05`, `P4-DB-05`)** — closes the remaining deliverables in `PEMBAGIAN_TUGAS.md`.
+- [ ] **4. (Optional, for `market_price_myr` values) Ask Person 0 for `lookup_item.csv` / `item.parquet`:**
+  * Place it in `data/raw/lookup_item.csv` or `data/processed/item.parquet` (or provide `data/processed/product_to_dosm_item.json`). [`src/engine/dosm_lookup.py`](file:///c:/Users/evanc/Favorites/Projects/Applied%20Machine%20Learning%20Final/final-ait201/src/engine/dosm_lookup.py) will automatically populate `market_price_myr` on the next `upload_batches.py` run.
+
+- [ ] **5. Quick live sanity check (optional):**
+  * Start FastAPI (`uvicorn backend.main:app --reload`) and frontend (`npm run dev` inside `frontend/`).
+  * Confirm `GET /api/batches` returns fresh DTE/expiry dates and `GET /api/dispatch-route/LOT-1000` succeeds without `409`.

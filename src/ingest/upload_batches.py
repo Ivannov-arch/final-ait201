@@ -52,7 +52,7 @@ import json
 import math
 import os
 import sys
-from datetime import datetime
+from datetime import date, datetime, timedelta
 from typing import Any
 
 import pandas as pd
@@ -66,6 +66,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(__file__), "..", ".."))
 DEFAULT_LOTS_PATH       = os.path.join("data", "processed", "lots_routed.csv")
 DEFAULT_CANONICAL_PATH  = os.path.join("data", "processed", "canonical_batch_table.csv")
 DEFAULT_EVENTS_PATH     = os.path.join("data", "processed", "simulation_events.csv")
+DEFAULT_DISPATCH_PATH   = os.path.join("data", "processed", "dispatch_log.csv")
 
 UPSERT_CHUNK_SIZE = 100   # rows per Supabase upsert call (keeps payloads small)
 
@@ -77,6 +78,7 @@ UPSERT_CHUNK_SIZE = 100   # rows per Supabase upsert call (keeps payloads small)
 def transform_batches(
     lots_path: str,
     canonical_path: str,
+    refresh_dates: bool = False,
 ) -> list[dict[str, Any]]:
     """
     Load lots_routed.csv + canonical_batch_table.csv, merge them,
@@ -85,6 +87,14 @@ def transform_batches(
     print(f"\n  [batches] Loading {os.path.basename(lots_path)} …")
     lots = pd.read_csv(lots_path)
     print(f"  [batches] {len(lots):,} routed lots loaded.")
+
+    if refresh_dates:
+        today = date.today()
+        dtes = pd.to_numeric(lots.get("days_to_expiry"), errors="coerce").fillna(5).astype(int)
+        shelf = pd.to_numeric(lots.get("shelf_life_days"), errors="coerce").fillna(7).astype(int).clip(lower=1)
+        lots["expiry_date"] = [(today + timedelta(days=int(d))).isoformat() for d in dtes]
+        lots["date_received"] = [(today + timedelta(days=int(d)) - timedelta(days=int(s))).isoformat() for d, s in zip(dtes, shelf)]
+        print(f"  [batches] Refreshed expiry_date window to today ({today.isoformat()}) + DTE.")
 
     # Merge in canonical columns: batch_id, product_id, risk_label,
     # demand_forecast_3d, waste_risk_score (all NULL until Person 2 & 5 deliver)
@@ -113,9 +123,17 @@ def transform_batches(
         lots["waste_risk_score"]   = None
         lots["uom"]                = "unit"
 
+    from src.engine.dosm_lookup import get_market_price_myr, load_dosm_price_index
+    dosm_prices = load_dosm_price_index()
+    if dosm_prices:
+        print(f"  [batches] DOSM PriceCatcher index loaded ({len(dosm_prices):,} mapped items).")
+    else:
+        print("  [batches] DOSM item mapping absent — market_price_myr remains NULL.")
+
     # Build final records shaped to match schema.sql `batches` columns
     records: list[dict[str, Any]] = []
     for _, row in lots.iterrows():
+        product_name = _str(row, "product_name")
         rec: dict[str, Any] = {
             # Identity
             "batch_id":           _str(row, "batch_id"),
@@ -158,7 +176,7 @@ def transform_batches(
             "demand_forecast_3d": _float(row, "demand_forecast_3d"),
             "waste_risk_score":   _float(row, "waste_risk_score"),
             "receiver_id":        None,
-            "market_price_myr":   None,
+            "market_price_myr":   get_market_price_myr(product_name, dosm_prices),
         }
         records.append(rec)
 
@@ -200,6 +218,65 @@ def transform_events(events_path: str) -> list[dict[str, Any]]:
     return records
 
 
+def transform_dispatch_log(dispatch_path: str) -> list[dict[str, Any]]:
+    """
+    Load dispatch_log.csv and return a list of dicts shaped
+    to match the Supabase `dispatch_log` table.
+    """
+    print(f"\n  [dispatch_log] Loading {os.path.basename(dispatch_path)} …")
+    df = pd.read_csv(dispatch_path)
+    print(f"  [dispatch_log] {len(df):,} dispatch records loaded.")
+
+    records: list[dict[str, Any]] = []
+    for _, row in df.iterrows():
+        eta_min = _float(row, "eta_minutes")
+        eta_hours = _float(row, "eta_hours")
+        if eta_hours is None and eta_min is not None:
+            eta_hours = round(eta_min / 60.0, 2)
+        ts = _str(row, "dispatch_timestamp") or _str(row, "pickup_time")
+        rec: dict[str, Any] = {
+            "dispatch_id": _str(row, "dispatch_id"),
+            "batch_id": _str(row, "batch_id"),
+            "receiver_id": _str(row, "receiver_id"),
+            "store_id": _str(row, "store_id", default="MY-KL-001"),
+            "distance_km": _float(row, "distance_km"),
+            "eta_hours": eta_hours,
+            "pickup_time": ts,
+            "status": _str(row, "status", default="dispatched"),
+        }
+        records.append(rec)
+
+    print(f"  [dispatch_log] Transformed {len(records):,} records → ready for upsert.")
+    return records
+
+
+def transform_clusters(clusters_path: str) -> list[dict[str, Any]]:
+    """
+    Load cluster_results CSV and return a list of dicts shaped
+    to match the Supabase `cluster_results` table.
+    """
+    print(f"\n  [cluster_results] Loading {os.path.basename(clusters_path)} …")
+    df = pd.read_csv(clusters_path)
+    print(f"  [cluster_results] {len(df):,} cluster rows loaded.")
+
+    records: list[dict[str, Any]] = []
+    for _, row in df.iterrows():
+        rec: dict[str, Any] = {
+            "entity_type": _str(row, "entity_type", default="store"),
+            "entity_id": _str(row, "entity_id"),
+            "cluster_label": _str(row, "cluster_label"),
+            "waste_rate": _float(row, "waste_rate"),
+            "velocity": _float(row, "velocity"),
+        }
+        run_date = _str(row, "run_date")
+        if run_date:
+            rec["run_date"] = run_date[:10]
+        records.append(rec)
+
+    print(f"  [cluster_results] Transformed {len(records):,} records → ready for upsert.")
+    return records
+
+
 # ===========================================================================
 # VALIDATE LAYER  (runs before any network calls)
 # ===========================================================================
@@ -233,6 +310,34 @@ def validate_events(records: list[dict]) -> None:
     if errors:
         raise ValueError(f"Event validation failed ({len(errors)} error(s)):\n" + "\n".join(errors[:10]))
     print(f"  [validate] events: {len(records):,} records — all integrity checks passed.")
+
+
+def validate_dispatch_log(records: list[dict]) -> None:
+    """Raise ValueError if any dispatch_log record is missing required keys."""
+    errors: list[str] = []
+    for i, rec in enumerate(records):
+        if not rec.get("dispatch_id"):
+            errors.append(f"Row {i}: missing dispatch_id")
+        if not rec.get("batch_id"):
+            errors.append(f"Row {i}: missing batch_id")
+        if not rec.get("receiver_id"):
+            errors.append(f"Row {i}: missing receiver_id")
+    if errors:
+        raise ValueError(f"Dispatch log validation failed ({len(errors)} error(s)):\n" + "\n".join(errors[:10]))
+    print(f"  [validate] dispatch_log: {len(records):,} records — all integrity checks passed.")
+
+
+def validate_clusters(records: list[dict]) -> None:
+    """Raise ValueError if any cluster_results record is malformed."""
+    errors: list[str] = []
+    for i, rec in enumerate(records):
+        if not rec.get("entity_id"):
+            errors.append(f"Row {i}: missing entity_id")
+        if not rec.get("cluster_label"):
+            errors.append(f"Row {i}: missing cluster_label")
+    if errors:
+        raise ValueError(f"Cluster validation failed ({len(errors)} error(s)):\n" + "\n".join(errors[:10]))
+    print(f"  [validate] cluster_results: {len(records):,} records — all integrity checks passed.")
 
 
 # ===========================================================================
@@ -298,6 +403,10 @@ def run_ingestion(
     skip_batches: bool = False,
     skip_events: bool = False,
     dry_run: bool = False,
+    refresh_dates: bool = False,
+    dispatch_path: str = DEFAULT_DISPATCH_PATH,
+    skip_dispatch: bool = False,
+    clusters_path: str | None = None,
 ) -> None:
     """Full ingestion pipeline: transform → validate → upsert."""
 
@@ -310,10 +419,12 @@ def run_ingestion(
 
     batch_records: list[dict] = []
     event_records: list[dict] = []
+    dispatch_records: list[dict] = []
+    cluster_records: list[dict] = []
 
     # ---- BATCHES ----
     if not skip_batches:
-        batch_records = transform_batches(lots_path, canonical_path)
+        batch_records = transform_batches(lots_path, canonical_path, refresh_dates=refresh_dates)
         validate_batches(batch_records)
         upsert_table(client, "batches", batch_records, on_conflict="batch_id", dry_run=dry_run)
 
@@ -327,7 +438,27 @@ def run_ingestion(
             # Events FK to batches — batches must be upserted first (already done above)
             upsert_table(client, "simulation_events", event_records, on_conflict="event_id", dry_run=dry_run)
 
-    _print_summary(batch_records, event_records, dry_run)
+    # ---- DISPATCH LOG ----
+    if not skip_dispatch and dispatch_path:
+        if not os.path.exists(dispatch_path):
+            print(f"\n  [dispatch_log] SKIP — {dispatch_path} not found.")
+        else:
+            dispatch_records = transform_dispatch_log(dispatch_path)
+            if dispatch_records:
+                validate_dispatch_log(dispatch_records)
+                upsert_table(client, "dispatch_log", dispatch_records, on_conflict="dispatch_id", dry_run=dry_run)
+
+    # ---- CLUSTER RESULTS ----
+    if clusters_path:
+        if not os.path.exists(clusters_path):
+            print(f"\n  [cluster_results] SKIP — {clusters_path} not found.")
+        else:
+            cluster_records = transform_clusters(clusters_path)
+            if cluster_records:
+                validate_clusters(cluster_records)
+                upsert_table(client, "cluster_results", cluster_records, on_conflict="result_id", dry_run=dry_run)
+
+    _print_summary(batch_records, event_records, dry_run, dispatch_records, cluster_records)
 
 
 # ===========================================================================
@@ -420,6 +551,8 @@ def _print_summary(
     batch_records: list[dict],
     event_records: list[dict],
     dry_run: bool,
+    dispatch_records: list[dict] | None = None,
+    cluster_records: list[dict] | None = None,
 ) -> None:
     mode = "DRY-RUN" if dry_run else "LIVE"
     print(f"\n{'='*62}")
@@ -427,6 +560,10 @@ def _print_summary(
     print(f"{'='*62}")
     print(f"  batches uploaded          : {len(batch_records):>6,}")
     print(f"  simulation_events uploaded: {len(event_records):>6,}")
+    if dispatch_records:
+        print(f"  dispatch_log uploaded     : {len(dispatch_records):>6,}")
+    if cluster_records:
+        print(f"  cluster_results uploaded  : {len(cluster_records):>6,}")
     if batch_records:
         routes = {}
         for r in batch_records:
@@ -457,6 +594,14 @@ def _parse_args() -> argparse.Namespace:
                    help="Skip uploading simulation_events table")
     p.add_argument("--dry-run",      action="store_true",
                    help="Transform & validate only — no Supabase writes")
+    p.add_argument("--refresh-dates", action="store_true",
+                   help="Shift expiry_date and date_received relative to today using days_to_expiry")
+    p.add_argument("--dispatch-log", default=DEFAULT_DISPATCH_PATH,
+                   help=f"Path to dispatch log CSV (default: {DEFAULT_DISPATCH_PATH})")
+    p.add_argument("--skip-dispatch", action="store_true",
+                   help="Skip uploading dispatch_log table")
+    p.add_argument("--clusters", default=None,
+                   help="Optional path to cluster_results CSV")
     return p.parse_args()
 
 
@@ -469,5 +614,9 @@ if __name__ == "__main__":
         skip_batches    = args.skip_batches,
         skip_events     = args.skip_events,
         dry_run         = args.dry_run,
+        refresh_dates   = args.refresh_dates,
+        dispatch_path   = args.dispatch_log,
+        skip_dispatch   = args.skip_dispatch,
+        clusters_path   = args.clusters,
     )
 

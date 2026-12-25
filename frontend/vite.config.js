@@ -431,10 +431,9 @@ function rowToSupabase(r) {
     discountFraction = dte === 2 ? 0.25 : 0.15
   }
 
-  // Supabase `discount_percent` is numeric(5,4): a fraction 0.0000–1.0000,
-  // NOT a 0–100 percentage. Sending 100 here overflows the column and the
-  // whole row is rejected, which is why donation batches used to vanish.
-  const discountPct = parseFloat(discountFraction.toFixed(4))
+  // Supabase `batches.discount_percent` is NUMERIC(5,2): store 0.00–100.00
+  // matching rule_engine.py, /api/recommend, and upload_batches.py.
+  const discountPct = parseFloat((discountFraction * 100).toFixed(2))
   const discountedPrice = discountFraction > 0 ? parseFloat((price * (1 - discountFraction)).toFixed(2)) : price
   const expectedValue = ['Donation', 'Disposal'].includes(route)
     ? 0

@@ -83,10 +83,9 @@ def _row_to_supabase(row: dict) -> dict:
     else:
         risk_label, route, discount_frac, channel = "LOW", "Normal Sale", 0.0, "retail"
 
-    # Supabase column is numeric(5,4): it stores a *fraction* (0.0000–1.0000),
-    # not a percentage. Sending 100.0 causes a numeric overflow and silently
-    # drops every donation batch during cloud sync.
-    discount_pct = round(discount_frac, 4)
+    # Supabase `batches.discount_percent` is NUMERIC(5,2): store 0.00–100.00
+    # matching rule_engine.py, lots_routed.csv, and upload_batches.py.
+    discount_pct = round(discount_frac * 100.0, 2)
     discounted_price = round(price * (1.0 - discount_frac), 2) if discount_frac > 0 else round(price, 2)
     expected_value = 0.0 if route in ("Donation", "Disposal") else round(qty * discounted_price, 2)
     lot_id = str(row.get("lot_id") or row.get("batch_id") or "LOT-1000")
@@ -120,37 +119,91 @@ def _row_to_supabase(row: dict) -> dict:
     }
 
 
-def _sync_batch_to_supabase(action: str, payload) -> None:
+def _sync_batch_to_supabase(action: str, payload) -> bool:
     """Best-effort write sync to Supabase `batches` (non-blocking on offline dev)."""
     url, headers = _supabase_headers()
     if not (url and headers):
-        return
+        return False
     try:
         if action == "UPSERT":
-            requests.post(
+            resp = requests.post(
                 f"{url}/rest/v1/batches",
                 headers={**headers, "Prefer": "resolution=merge-duplicates"},
                 json=[payload],
                 timeout=3,
             )
+            return resp.ok
         elif action == "PATCH":
-            batch_id = payload.pop("batch_id", None)
+            data = dict(payload)
+            batch_id = data.pop("batch_id", None)
             if not batch_id:
-                return
-            requests.patch(
+                return False
+            resp = requests.patch(
                 f"{url}/rest/v1/batches?batch_id=eq.{batch_id}",
-                headers=headers,
-                json=payload,
+                headers={**headers, "Prefer": "return=representation"},
+                json=data,
                 timeout=3,
             )
+            return resp.ok and bool(resp.json())
         elif action == "DELETE":
-            requests.delete(
+            resp = requests.delete(
                 f"{url}/rest/v1/batches?batch_id=eq.{payload}",
-                headers=headers,
+                headers={**headers, "Prefer": "return=representation"},
                 timeout=3,
             )
+            return resp.ok and bool(resp.json())
     except Exception as exc:
         print(f"[Supabase Sync] batches notice: {exc}")
+    return False
+
+
+def _fetch_supabase_batch_raw(batch_id: str) -> dict | None:
+    """Fetch raw batch row from Supabase `batches` by batch_id, or None."""
+    url, headers = _supabase_headers()
+    if not (url and headers):
+        return None
+    try:
+        resp = requests.get(
+            f"{url}/rest/v1/batches?select=*&batch_id=eq.{batch_id}&limit=1",
+            headers=headers,
+            timeout=3,
+        )
+        if resp.ok:
+            rows = resp.json()
+            if isinstance(rows, list) and rows:
+                row = dict(rows[0])
+                row["lot_id"] = row.get("batch_id")
+                return row
+    except Exception:
+        pass
+    return None
+
+
+def _sync_csv_mutation(action: str, batch_id: str, target: dict | None = None) -> None:
+    """Keep inventory_master.csv aligned on update/delete (best-effort if locked)."""
+    if not INVENTORY_MASTER_PATH.exists():
+        return
+    try:
+        df = pd.read_csv(INVENTORY_MASTER_PATH)
+        if "lot_id" not in df.columns:
+            return
+        changed = False
+        if action == "DELETE":
+            before = len(df)
+            df = df[df["lot_id"].astype(str) != str(batch_id)]
+            changed = len(df) < before
+        elif action == "UPDATE" and target is not None:
+            mask = df["lot_id"].astype(str) == str(batch_id)
+            if mask.any():
+                idx = df.index[mask][0]
+                for k, v in target.items():
+                    if k in df.columns:
+                        df.at[idx, k] = v
+                changed = True
+        if changed:
+            df.to_csv(INVENTORY_MASTER_PATH, index=False, lineterminator="\n")
+    except (PermissionError, Exception):
+        pass
 
 
 def _ml_risk(record: dict) -> dict | None:
@@ -515,22 +568,8 @@ def save_batch_to_csv(batch_data: dict):
     }
 
 
-def update_batch(batch_id: str, updates: dict) -> dict | None:
-    """Updates an existing batch in inventory_master.json and CSV."""
-    records = []
-    if INVENTORY_MASTER_JSON.exists():
-        try:
-            with open(INVENTORY_MASTER_JSON, "r", encoding="utf-8") as f:
-                records = json.load(f)
-        except Exception:
-            records = []
-
-    idx = next((i for i, r in enumerate(records) if str(r.get("lot_id")) == str(batch_id)), -1)
-    if idx < 0:
-        return None
-
-    # Map payload fields
-    target = records[idx]
+def _apply_batch_updates(target: dict, updates: dict) -> dict:
+    """Apply incoming API update fields onto a batch dict in-place and return Supabase PATCH fields."""
     if "quantity" in updates:
         target["quantity"] = float(updates["quantity"])
     if "stockQty" in updates:
@@ -555,19 +594,7 @@ def update_batch(batch_id: str, updates: dict) -> dict | None:
     if "status" in updates:
         target["status"] = updates.get("status")
 
-    # If quantity <= 0, remove
-    if float(target.get("quantity", 0)) <= 0:
-        records.pop(idx)
-        with open(INVENTORY_MASTER_JSON, "w", encoding="utf-8") as f:
-            json.dump(records, f, indent=2)
-        _sync_batch_to_supabase("DELETE", batch_id)
-        return {"status": "deleted", "lot_id": batch_id}
-
-    with open(INVENTORY_MASTER_JSON, "w", encoding="utf-8") as f:
-        json.dump(records, f, indent=2)
-
     sb_updates = {
-        "batch_id": batch_id,
         "quantity": float(target.get("quantity") or 0.0),
         "updated_at": datetime.now(timezone.utc).isoformat(),
     }
@@ -584,28 +611,74 @@ def update_batch(batch_id: str, updates: dict) -> dict | None:
     if "category" in target:
         sb_updates["category"] = target["category"]
         sb_updates["canonical_category"] = target["category"]
+    return sb_updates
+
+
+def update_batch(batch_id: str, updates: dict) -> dict | None:
+    """Updates an existing batch in inventory_master.json/CSV and/or Supabase."""
+    records = []
+    if INVENTORY_MASTER_JSON.exists():
+        try:
+            with open(INVENTORY_MASTER_JSON, "r", encoding="utf-8") as f:
+                records = json.load(f)
+        except Exception:
+            records = []
+
+    idx = next((i for i, r in enumerate(records) if str(r.get("lot_id")) == str(batch_id)), -1)
+    if idx < 0:
+        remote = _fetch_supabase_batch_raw(batch_id)
+        if not remote:
+            return None
+        sb_updates = _apply_batch_updates(remote, updates)
+        if float(remote.get("quantity", 0)) <= 0:
+            _sync_batch_to_supabase("DELETE", batch_id)
+            return {"status": "deleted", "lot_id": batch_id}
+        sb_updates["batch_id"] = batch_id
+        _sync_batch_to_supabase("PATCH", sb_updates)
+        return {"status": "updated", "lot_id": batch_id, "batch": _format_batch_record(remote)}
+
+    target = records[idx]
+    sb_updates = _apply_batch_updates(target, updates)
+
+    # If quantity <= 0, remove
+    if float(target.get("quantity", 0)) <= 0:
+        records.pop(idx)
+        with open(INVENTORY_MASTER_JSON, "w", encoding="utf-8") as f:
+            json.dump(records, f, indent=2)
+        _sync_csv_mutation("DELETE", batch_id)
+        _sync_batch_to_supabase("DELETE", batch_id)
+        return {"status": "deleted", "lot_id": batch_id}
+
+    with open(INVENTORY_MASTER_JSON, "w", encoding="utf-8") as f:
+        json.dump(records, f, indent=2)
+    _sync_csv_mutation("UPDATE", batch_id, target)
+
+    sb_updates["batch_id"] = batch_id
     _sync_batch_to_supabase("PATCH", sb_updates)
 
     return {"status": "updated", "lot_id": batch_id, "batch": _format_batch_record(target)}
 
 
 def delete_batch(batch_id: str) -> dict | None:
-    """Deletes a batch by ID from inventory_master.json and Supabase."""
-    _sync_batch_to_supabase("DELETE", batch_id)
-    if not INVENTORY_MASTER_JSON.exists():
+    """Deletes a batch by ID from inventory_master.json/CSV and Supabase."""
+    deleted_remote = _sync_batch_to_supabase("DELETE", batch_id)
+    deleted_local = False
+    if INVENTORY_MASTER_JSON.exists():
+        try:
+            with open(INVENTORY_MASTER_JSON, "r", encoding="utf-8") as f:
+                records = json.load(f)
+            before = len(records)
+            records = [r for r in records if str(r.get("lot_id")) != str(batch_id)]
+            if len(records) < before:
+                with open(INVENTORY_MASTER_JSON, "w", encoding="utf-8") as f:
+                    json.dump(records, f, indent=2)
+                deleted_local = True
+        except Exception:
+            pass
+    _sync_csv_mutation("DELETE", batch_id)
+    if deleted_local or deleted_remote:
         return {"status": "deleted", "lot_id": batch_id}
-    try:
-        with open(INVENTORY_MASTER_JSON, "r", encoding="utf-8") as f:
-            records = json.load(f)
-        before = len(records)
-        records = [r for r in records if str(r.get("lot_id")) != str(batch_id)]
-        if len(records) == before:
-            return None
-        with open(INVENTORY_MASTER_JSON, "w", encoding="utf-8") as f:
-            json.dump(records, f, indent=2)
-        return {"status": "deleted", "lot_id": batch_id}
-    except Exception:
-        return None
+    return None
 
 
 def predict_live_spoilage(batch_data: dict) -> dict:

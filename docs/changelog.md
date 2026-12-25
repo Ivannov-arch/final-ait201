@@ -1,7 +1,7 @@
 # Project Changelog — AIT201 Data Pipeline
 **Scope:** All dataset work done on the data/preprocessing side  
 **Author:** Jeffrey Khang (Data Person) & Team  
-**Last Updated:** 2026-12-04
+**Last Updated:** 2026-12-19
 
 ---
 
@@ -436,3 +436,21 @@ Audited all Person 4 modules (`src/engine/`, `src/ingest/`, `database/`, `.env`)
   - `eda_fig7_correlation_heatmap.png`: Pearson correlations against `waste_pct` (`stock_pressure +0.52`, `days_until_expiry +0.38`, `storage_temp -0.33`, `spoilage_sensitivity -0.25`, `daily_demand -0.22`).
   - `eda_fig5_vehicle_tier_donut.png`: Actual `Waste_Quantity` fleet tiers (`Motorcycle <=25 kg: 96.8% / 7,740`, `Cargo Van 25–200 kg: 3.1% / 247`, `Heavy Truck >200 kg: 0.2% / 13`).
 - Updated Section 2.4 (`waste_pct` category/DTE/correlation prose & tables) and Section 5.1.2 confusion matrix text (`1,969` MODERATE / `1,507` LOW) in `report/New_final_report.tex` and `main.md`. *(Note: `report/main.pdf` still requires LaTeX recompilation in Overleaf/MiKTeX.)*
+
+---
+
+## 2026-12-19
+
+### [FIX] Person 4 Post-`dc9409f` Alignment — Ranks 1–7 (`P4-REG-01` through `P4-DB-05`) ✅
+**Checklist:** `docs/PERSON_4_FIXING.md` (re-ranked after commit `dc9409f`)  
+**Files updated/added:**
+- `backend/services/batch_service.py`, `frontend/vite.config.js`, `scripts/seed_supabase_batches.js`: Standardized `batches.discount_percent` back to **`0.00–100.00`** (`NUMERIC(5, 2)`) across all Supabase sync writers (fixing the `0–1` fraction regression from `dc9409f`).
+- `scripts/seed_supabase_batches.js`: Guarded destructive stale-row deletion behind `--prune` (preventing accidental wipe of the 990-row `batches` table down to 59 rows), added `--dry-run`, and aligned seeding with `rule_engine.py` (FEFO order, ML risk overrides, 30% donation quota cap).
+- `backend/services/batch_service.py`: Added Supabase fallback (`_fetch_supabase_batch_raw`, `_apply_batch_updates`) to `update_batch()` and `delete_batch()` for batches absent from 59-row `inventory_master.json`, plus `_sync_csv_mutation()` (writes only on actual row changes with `\n` line endings).
+- `src/ingest/upload_batches.py`, `backend/routers/dispatch.py`, `database/schema.sql`: Added `--refresh-dates` to shift `lots_routed.csv` expiry dates relative to today; added bulk `dispatch_log` (`dispatch_log.csv`) and optional `cluster_results` (`--clusters`) loaders; validated `batch_id`/`receiver_id` in `POST /api/dispatch` and documented `'dispatched'` in `schema.sql`.
+- `src/engine/dosm_lookup.py` *(new)*, `src/engine/rule_engine.py`, `src/ingest/upload_batches.py`: Added DOSM PriceCatcher MYR median lookup (`339` `item_code` medians from `11_pricecatcher_cleaned.csv`, returning `None` gracefully until `lookup_item.csv`/`item.parquet` is added) and wired optional `market_price_myr` into `assign_route()` and batch ingestion.
+- `database/README.md`: Replaced hardcoded old project ID/keys, wrong `receivers` column names, and broken `d:/hahaha/...` paths with `.env` references and accurate `schema.sql` / `upload_batches.py` documentation.
+
+**Verification & Live Supabase Sync:**
+- `pytest -q`: **61 passed** (`12.02s`); `node --check` passed on `vite.config.js` & `seed_supabase_batches.js`.
+- Live upload (`python src/ingest/upload_batches.py --refresh-dates`): **990** `batches` (`Donation: 83`, `Dynamic Markdown: 907`), **2,644** `simulation_events`, and **1** `dispatch_log` row (`DSP-MWNSQRRZ`) upserted to Supabase with zero errors.

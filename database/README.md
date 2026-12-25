@@ -9,12 +9,11 @@ Dokumen ini berisi panduan lengkap untuk mengakses, mengelola, dan menghubungkan
 | Parameter | Nilai Konfigurasi | Keterangan |
 |---|---|---|
 | **Project Name** | `Applied Machine Learning` | Proyek resmi Supabase tim |
-| **Project Reference ID** | `sccsbjlmpxjligwckqpp` | ID unik instance database |
-| **Project URL** | `https://sccsbjlmpxjligwckqpp.supabase.co` | Endpoint REST API & WebSocket |
-| **Publishable Key (Anon)** | `sb_publishable_Xpgq-ETg1SUq37N9Qtq-mQ_UEiEO2c-` | Aman untuk frontend browser (Read-only via RLS) |
-| **Secret Key (Service Role)** | `[TERSIMPAN AMAN DI FILE .env]` | Digunakan oleh server/backend (Akses penuh / Bypass RLS) |
+| **Project URL** | Diset di `.env` (`SUPABASE_URL` / `VITE_SUPABASE_URL`) | Endpoint REST API & WebSocket proyek aktif |
+| **Publishable Key (Anon)** | Diset di `.env` (`SUPABASE_ANON_KEY` / `VITE_SUPABASE_ANON_KEY`) | Aman untuk frontend browser (Read-only via RLS) |
+| **Secret Key (Service Role)** | Diset di `.env` (`SUPABASE_SERVICE_ROLE_KEY`) | Digunakan oleh server/backend & ingestion (Bypass RLS) |
 
-> ⚠️ **Penting:** Kunci rahasia (*Secret Key*) hanya boleh disimpan di file lingkungan (`.env`) server backend dan **tidak boleh diekspos ke publik atau di-commit ke repositori Git**.
+> ⚠️ **Penting:** Semua URL dan kunci akses disimpan di file `.env` root (lihat `.env.example`) dan **tidak boleh di-commit ke repositori Git**.
 
 ---
 
@@ -66,8 +65,8 @@ Gunakan client Supabase yang telah dikonfigurasi di file `frontend/src/services/
 ```javascript
 import { createClient } from '@supabase/supabase-js'
 
-const supabaseUrl = 'https://sccsbjlmpxjligwckqpp.supabase.co'
-const supabaseAnonKey = 'sb_publishable_Xpgq-ETg1SUq37N9Qtq-mQ_UEiEO2c-'
+const supabaseUrl = import.meta.env.VITE_SUPABASE_URL
+const supabaseAnonKey = import.meta.env.VITE_SUPABASE_ANON_KEY
 
 export const supabase = createClient(supabaseUrl, supabaseAnonKey)
 
@@ -94,7 +93,7 @@ export async function getActiveBatches() {
 Untuk operasi penulisan (*Insert / Update / Delete*), panggil endpoint PostgREST Supabase menggunakan `Secret Key`:
 
 ```javascript
-const SUPABASE_URL = process.env.VITE_SUPABASE_URL || 'https://sccsbjlmpxjligwckqpp.supabase.co'
+const SUPABASE_URL = process.env.SUPABASE_URL || process.env.VITE_SUPABASE_URL
 const SECRET_KEY   = process.env.SUPABASE_SERVICE_ROLE_KEY // Tersimpan di .env
 
 const headers = {
@@ -143,7 +142,7 @@ Menggunakan modul `requests` atau library `supabase`:
 import os
 import requests
 
-SUPABASE_URL = os.getenv("VITE_SUPABASE_URL", "https://sccsbjlmpxjligwckqpp.supabase.co")
+SUPABASE_URL = os.getenv("SUPABASE_URL") or os.getenv("VITE_SUPABASE_URL")
 SUPABASE_KEY = os.getenv("SUPABASE_SERVICE_ROLE_KEY") # Ambil dari environment / .env
 
 headers = {
@@ -163,34 +162,45 @@ print(f"Total batch terambil: {len(batches)}")
 ## 4. Struktur Skema Database Utama
 
 ### 1. Tabel `batches`
-Menyimpan seluruh data lot inventaris produk supermarket.
-* `batch_id` (VARCHAR PK) — Nomor lot (contoh: `LOT-1000`, `LOT-1061`).
-* `product_name` (VARCHAR) — Nama produk retail.
-* `category` (VARCHAR) — Kategori komoditas (`Produce`, `Dairy`, `Bakery`, dll).
-* `quantity` (INT) — Jumlah stok tersisa.
-* `uom` (VARCHAR) — Satuan ukuran (`kg`, `pack`, `units`).
-* `expiry_date` (DATE) — Tanggal kedaluwarsa.
-* `days_to_expiry` (INT) — Sisa hari menuju kedaluwarsa ($DTE$).
-* `unit_price_myr` (NUMERIC) — Harga jual standar dalam Ringgit Malaysia (MYR).
-* `risk_label` (VARCHAR) — Label klasifikasi risiko (`HIGH`, `MODERATE`, `LOW`).
-* `recommended_route` (VARCHAR) — Rute FEFO (`Donation`, `Dynamic Markdown`, `Normal Sale`).
+Menyimpan seluruh data lot inventaris produk supermarket (sumber utama: `lots_routed.csv` via `src/ingest/upload_batches.py`).
+* `batch_id` (VARCHAR PK) — Nomor lot standar (contoh: `LOT-1000`, `LOT-1061`).
+* `product_id` (VARCHAR), `product_name` (VARCHAR) — SKU & nama produk retail.
+* `category`, `canonical_category` (VARCHAR) — Kategori komoditas (`Produce`, `Dairy`, `Bakery`, dll).
+* `quantity` (NUMERIC) & `uom` (VARCHAR) — Jumlah stok tersisa & satuan (`kg`, `pack`, `unit`).
+* `expiry_date` (DATE) & `days_to_expiry` (INT) — Tanggal kedaluwarsa & sisa hari ($DTE$).
+* `unit_price_myr` (NUMERIC) — Harga jual standar dalam MYR.
+* `risk_label` (VARCHAR) — Label klasifikasi risiko (`LOW`, `MODERATE`, `HIGH`).
+* `recommended_route` (VARCHAR) — Rute FEFO (`Normal Sale`, `Dynamic Markdown`, `Donation`, `Disposal`).
+* `discount_percent` (NUMERIC(5, 2)) — Persentase diskon **`0.00–100.00`** (contoh: `15.00`, `25.00`, `100.00` untuk donasi).
+* `discounted_price_myr`, `expected_value_myr`, `channel`, `moral_hazard_flag` — Output keputusan rule engine.
+* Kolom Fase 2: `waste_risk_score`, `receiver_id`, `market_price_myr`, `demand_forecast_3d`.
 
-### 2. Tabel `receivers`
-Daftar organisasi mitra penerima donasi surplus pangan.
-* `receiver_id` (VARCHAR PK) — ID lembaga (contoh: `REC-001`).
-* `name` (VARCHAR) — Nama food bank / panti asuhan.
-* `latitude`, `longitude` (NUMERIC) — Titik koordinat GPS untuk rute OSRM.
-* `daily_capacity_kg` (NUMERIC) — Batas kapasitas penerimaan harian.
-* `contact_phone` (VARCHAR) — Nomor kontak verifikasi.
-
-### 3. Tabel `simulation_events`
-Rekaman event real-time yang mencatat seluruh alur barang (POS, donasi, audit).
+### 2. Tabel `simulation_events`
+Rekaman event real-time yang mencatat seluruh alur barang (`received`, `active_fefo`, `markdown`, `dispatched`, `wasted`, `sale`).
 * `event_id` (VARCHAR PK) — ID event unik.
-* `batch_id` (VARCHAR FK) — Referensi batch terkait.
-* `event_type` (VARCHAR) — Jenis event (`sale`, `donation`, `markdown`, `audit`).
-* `timestamp` (TIMESTAMPTZ) — Waktu kejadian tercatat.
-* `quantity` (INT) — Jumlah unit yang terlibat.
-* `metadata` (JSONB) — Informasi tambahan transaksi (harga, kasir, metode bayar).
+* `batch_id` (VARCHAR FK) — Referensi `batches(batch_id)`.
+* `store_id` (VARCHAR), `event_type` (VARCHAR), `timestamp` (TIMESTAMPTZ NOT NULL DEFAULT NOW()), `quantity` (NUMERIC), `metadata` (JSONB).
+
+### 3. Tabel `receivers`
+Daftar 20 mitra penerima donasi surplus pangan di Lembah Klang (`REC-01`–`REC-20` di `database/seed_receivers.sql`).
+* `receiver_id` (VARCHAR PK) — ID lembaga (`REC-01` s/d `REC-20`).
+* `name`, `type`, `address` — Identitas dan alamat mitra (`food_bank`, `soup_kitchen`, `shelter`, `ngo`, `compost_facility`).
+* `lat`, `lng` (NUMERIC) — Titik koordinat GPS untuk rute OSRM.
+* `capacity`, `current_occupancy`, `acceptance_rate` (NUMERIC) — Kapasitas harian (kg) & utilisasi.
+* `cold_storage` (BOOLEAN) & `contact` (VARCHAR) — Dukungan rantai dingin & nomor kontak.
+* `accepted_categories` (TEXT[]) & `is_active` (BOOLEAN).
+
+### 4. Tabel `dispatch_log`
+Jejak audit pengiriman donasi / logistik ke mitra penerima.
+* `dispatch_id` (VARCHAR PK), `batch_id` (FK → `batches`), `receiver_id` (FK → `receivers`), `store_id` (VARCHAR).
+* `distance_km`, `eta_hours`, `pickup_time`, `geometry_geojson` (JSONB).
+* `status` (VARCHAR) — `'dispatched'`, `'SCHEDULED'`, `'IN_TRANSIT'`, `'DELIVERED'`, `'CANCELLED'`.
+
+### 5. Tabel `cluster_results`
+Hasil segmentasi K-Means per toko / kategori produk (`result_id`, `entity_type`, `entity_id`, `cluster_label`, `waste_rate`, `velocity`, `run_date`).
+
+### 6. View `v_dashboard_summary`
+Ringkasan KPI agregat untuk dashboard (`total_batches`, `total_inventory_qty`, `total_inventory_value_myr`, `critical_batches`, `at_risk_value_myr`, `normal_sale_batches`, `markdown_batches`, `donation_batches`, `salvaged_kg`, `moral_hazard_redirects`).
 
 ---
 
@@ -206,8 +216,9 @@ Rekaman event real-time yang mencatat seluruh alur barang (POS, donasi, audit).
 ### Mengapa batch yang ditambahkan di web sempat tidak terdeteksi?
 Web app FreshGuard menggunakan arsitektur *Two-Way Sync*. Saat batch baru ditambahkan lewat dashboard web, data otomatis dikirim ke backend middleware yang menyimpan data tersebut secara paralel ke file lokal dan ke Supabase Cloud menggunakan *Secret Key*. Pastikan server Vite (`npm run dev`) sedang aktif saat melakukan pengujian agar sinkronisasi cloud berjalan lancar.
 
-### Di mana file SQL inisialisasi tabel disimpan?
-Skrip DDL dan seeding awal database tersedia di folder repositori:
-* [`database/schema.sql`](file:///d:/hahaha/food-cleaning-ait201/database/schema.sql) — Struktur tabel, RLS policy, index, dan view.
-* [`database/seed_receivers.sql`](file:///d:/hahaha/food-cleaning-ait201/database/seed_receivers.sql) — Data awal 4 mitra food bank.
-* [`scripts/seed_supabase_batches.js`](file:///d:/hahaha/food-cleaning-ait201/scripts/seed_supabase_batches.js) — Skrip Node.js untuk seeding massal seluruh 60+ batch inventaris.
+### Di mana file SQL inisialisasi & loader data disimpan?
+Skrip DDL, migrasi, dan ingestion tersedia di repositori:
+* [`database/schema.sql`](schema.sql) — Struktur tabel, RLS policy, index, dan view.
+* [`database/migrate_person4_critical.sql`](migrate_person4_critical.sql) — Migrasi idempoten untuk DB yang sudah dibuat (`NUMERIC(5, 2)`, `cold_storage`, `contact`, `DEFAULT NOW()`).
+* [`database/seed_receivers.sql`](seed_receivers.sql) — Data awal 20 mitra food bank (`REC-01`–`REC-20`).
+* [`src/ingest/upload_batches.py`](../src/ingest/upload_batches.py) — Skrip Python kanonik untuk upload 990 batch (`lots_routed.csv`), `simulation_events.csv`, dan `dispatch_log.csv` (mendukung `--dry-run` dan `--refresh-dates`).
